@@ -54,6 +54,8 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
   const ownedDefinitions = new WeakSet()
   let closed = false
   let warnedCompatibility = false
+  let warnedRegister = false        // [audit-fix A1] 注册失败只告警一次
+  let changeScheduled = false       // [audit-fix A3] tools/change 合并刷新
   const allowed = name => (allow === null || allow.has(name)) && !deny.has(name)
   const live = gate => !closed && !gate.dead && gates.get(gate.agent.id) === gate
   function dispose(effect) {
@@ -66,8 +68,12 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
     dispose(effect)
   }
   function destroy(gate) {
+    if (gate.dead) return
     gate.dead = true
     gates.delete(gate.agent.id) // invalidate callbacks before effects emit tools/change
+    const life = gate.lifeEffect
+    gate.lifeEffect = undefined
+    if (life) dispose(life) // [audit-fix A2] 解绑 agent fiber 生命周期挂钩
     dropMeta(gate)
     dispose(gate.disposer)
     gate.disposer = undefined
@@ -140,7 +146,10 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
       return getView(gate.tools, gate.agent)?.visible.get(config.mcpLoadToolName) === definition
     } catch (err) {
       gate.definition = undefined
-      warn('发现工具注册失败，MCP 保持原可见性: ' + (err?.message ?? err))
+      // [audit-fix A1] agent fiber 已销毁时 register 会抛 INACTIVE_EFFECT；该 gate 永远不会再有效。
+      // 旧实现只告警，stale gate 留在 gates 里，每次 tools/change 再打一行并继续钉住 agent→session→session.log。
+      if (!warnedRegister) { warnedRegister = true; warn('发现工具注册失败，MCP 保持原可见性: ' + (err?.message ?? err)) }
+      if (String(err?.code ?? '') === 'INACTIVE_EFFECT' || /inactive context/i.test(String(err?.message ?? ''))) destroy(gate)
       return false
     }
   }
@@ -238,15 +247,31 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
     const previous = gates.get(agent.id)
     if (previous?.agent === agent) return
     if (previous) destroy(previous)
-    const gate = { agent, tools: agent.ctx.tools, catalog: new Map(), released: new Set(), dead: false, refreshing: false }
+    const gate = { agent, tools: agent.ctx.tools, catalog: new Map(), released: new Set(), dead: false, refreshing: false, lifeEffect: undefined }
     gates.set(agent.id, gate)
+    // [audit-fix A2] 自带生命周期锚：agent fiber 销毁时立刻 destroy，不依赖 agent/disposed 事件的
+    // 到达顺序与对象身份比较（旧实现只要漏一次事件，gate 就永久钉住 agent→session→session.log）。
+    try {
+      if (typeof agent.ctx.effect === 'function') gate.lifeEffect = agent.ctx.effect(() => () => destroy(gate))
+    } catch (err) {
+      if (String(err?.code ?? '') === 'INACTIVE_EFFECT' || /inactive context/i.test(String(err?.message ?? ''))) { destroy(gate); return }
+      warn('生命周期挂钩未建立: ' + (err?.message ?? err))
+    }
     try { refresh(gate) } catch (err) { warn('初始化失败: ' + (err?.message ?? err)) }
   }
+  // [audit-fix A3] 每次 register/restrict/dispose 都会发 tools/change；旧实现逐个 gate 全量 refresh，
+  // 而 refresh 自身又发 change → 同一 tick 的涟漪被放大成 O(N²)。合并到一个微任务里跑一轮。
   const onChange = () => {
-    if (closed) return
-    for (const gate of [...gates.values()]) {
-      try { refresh(gate) } catch (err) { warn('刷新失败: ' + (err?.message ?? err)) }
-    }
+    if (closed || changeScheduled) return
+    changeScheduled = true
+    queueMicrotask(() => {
+      changeScheduled = false
+      if (closed) return
+      for (const gate of [...gates.values()]) {
+        if (!live(gate)) { destroy(gate); continue }
+        try { refresh(gate) } catch (err) { warn('刷新失败: ' + (err?.message ?? err)) }
+      }
+    })
   }
   const onDisposed = payload => {
     const gate = gates.get(payload?.agent?.id)
@@ -255,7 +280,7 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
   ctx.on('agent/created', onCreated)
   ctx.on('tools/change', onChange)
   ctx.on('agent/disposed', onDisposed)
-  return () => {
+  const cleanup = () => {
     if (closed) return
     closed = true
     ctx.off('agent/created', onCreated)
@@ -263,4 +288,7 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
     ctx.off('agent/disposed', onDisposed)
     for (const gate of [...gates.values()]) destroy(gate)
   }
+  // [audit-fix A1-telemetry] 运行时尺寸，供 index.js 周期性打点（现场证据，不参与逻辑）
+  cleanup.sizes = () => ({ gates: gates.size, released: [...gates.values()].reduce((n, g) => n + g.released.size, 0) })
+  return cleanup
 }
