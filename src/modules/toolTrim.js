@@ -55,7 +55,6 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
   let closed = false
   let warnedCompatibility = false
   let warnedRegister = false        // [audit-fix A1] 注册失败只告警一次
-  let changeScheduled = false       // [audit-fix A3] tools/change 合并刷新
   const allowed = name => (allow === null || allow.has(name)) && !deny.has(name)
   const live = gate => !closed && !gate.dead && gates.get(gate.agent.id) === gate
   function dispose(effect) {
@@ -259,19 +258,15 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
     }
     try { refresh(gate) } catch (err) { warn('初始化失败: ' + (err?.message ?? err)) }
   }
-  // [audit-fix A3] 每次 register/restrict/dispose 都会发 tools/change；旧实现逐个 gate 全量 refresh，
-  // 而 refresh 自身又发 change → 同一 tick 的涟漪被放大成 O(N²)。合并到一个微任务里跑一轮。
+  // Refresh on change stays synchronous on purpose: register/restrict/dispose emit tools/change
+  // synchronously, and refresh()'s own refreshing guard is what stops that ripple from recursing.
+  // Deferring it to a microtask would run after the guard is released and turn a bounded ripple
+  // into an unbounded refresh loop whenever the tool cannot become visible.
   const onChange = () => {
-    if (closed || changeScheduled) return
-    changeScheduled = true
-    queueMicrotask(() => {
-      changeScheduled = false
-      if (closed) return
-      for (const gate of [...gates.values()]) {
-        if (!live(gate)) { destroy(gate); continue }
-        try { refresh(gate) } catch (err) { warn('刷新失败: ' + (err?.message ?? err)) }
-      }
-    })
+    if (closed) return
+    for (const gate of [...gates.values()]) {
+      try { refresh(gate) } catch (err) { warn('刷新失败: ' + (err?.message ?? err)) }
+    }
   }
   const onDisposed = payload => {
     const gate = gates.get(payload?.agent?.id)

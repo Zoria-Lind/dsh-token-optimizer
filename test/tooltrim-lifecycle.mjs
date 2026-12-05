@@ -1,5 +1,6 @@
 // 工具裁剪生命周期回归测试（node --test）。
-// 在未修复实现上失败，修复后通过：已销毁 agent 不再触发工具刷新、fiber 销毁即释放 gate、同 tick 变更合并刷新。
+// 在未修复实现上失败，修复后通过：已销毁 agent 不再触发工具刷新、fiber 销毁即释放 gate、
+// 工具注册后仍不可见时刷新涟漪有界（不得自激成死循环）。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { resolveConfig } from '../src/config.js'
@@ -73,25 +74,37 @@ test('agent fiber 销毁即释放 gate，不依赖 agent/disposed 事件', async
   assert.ok(counters.released >= 1, '销毁时必须撤销已应用的过滤')
 })
 
-test('同一 tick 的多次 tools/change 合并为每 gate 一次刷新', async () => {
-  const counters = newCounters()
+// 注册成功、但 view.visible 里始终没有该工具 → 每次刷新都会「撤销再注册」。
+// 这条路径上的 tools/change 必须靠 refresh 自身的重入保护收敛：
+// 一次外部变更最多再带出一轮注册。若把刷新挪到微任务（已否决的 A3 写法），
+// 微任务在重入保护释放之后才跑，涟漪就会无限自激——本用例会因微任务饥饿而挂死。
+test('工具注册后仍不可见时，一次外部变更只多一轮注册，不自激', async () => {
   const ctx = makeCtx()
   const module = createToolTrimModule(ctx, baseConfig(), createStats(), { defineTool: d => d })
-  for (let i = 0; i < 5; i++) ctx.emit('agent/created', { agent: makeAgent('multi-' + i, { counters }).agent })
-  await settle()
+  const view = {
+    restrictableNames: new Set(['read', 'mcp__x']),
+    visible: new Map([['mcp__x', { name: 'mcp__x', description: 'x' }]]),
+    knownNames: new Set(['mcp__x']),
+  }
+  let registers = 0
+  // 真实 core 的 register/restrict 与撤销都在同步栈里发 tools/change，这里必须照做，
+  // 否则测不到「刷新自身发 change」这条自激链。
+  const tools = {
+    view() { return view },
+    register() { registers++; ctx.emit('tools/change'); return () => ctx.emit('tools/change') },
+    restrict() { ctx.emit('tools/change'); return () => ctx.emit('tools/change') },
+  }
+  const agent = { id: 'blind-1', ctx: { tools, effect: () => () => {} } }
 
-  const before = counters.views
+  ctx.emit('agent/created', { agent })
+  await settle()
+  const baseline = registers
+  assert.ok(baseline >= 1, '首次刷新应尝试注册，实际 ' + baseline)
+
   ctx.emit('tools/change')
   await settle()
-  const single = counters.views - before
-  assert.ok(single > 0, '单次变更应触发至少一轮刷新')
-
-  const burstBase = counters.views
-  for (let i = 0; i < 10; i++) ctx.emit('tools/change')
-  await settle()
-  const burst = counters.views - burstBase
-  assert.ok(burst <= single * 2, '同一 tick 的 10 次变更应合并为一轮，实际 ' + burst + ' vs 单轮 ' + single)
-  assert.equal(module.sizes().gates, 5)
+  assert.ok(registers - baseline <= 2, '一次外部变更最多再触发一轮注册，实际 +' + (registers - baseline))
+  assert.equal(module.sizes().gates, 1, '不可见不等于失效，gate 应保留')
 })
 
 test('重复 agent/disposed 与重复卸载保持幂等', async () => {
