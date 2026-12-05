@@ -24,7 +24,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node test/smoke.mjs"
+    "test": "node test/smoke.mjs",
+    "test:repro-load-tool": "node test/repro-load-tool.mjs"
   },
   "dsh": {
     "bundle": {
