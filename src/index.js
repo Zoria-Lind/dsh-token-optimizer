@@ -90,9 +90,10 @@ export function apply(ctx, config = {}) {
     return { ...current.layeredCompact, enabled: compressionMode(current) === 'layered' }
   }, stats))
   modules.push(registerTokenStatusCommand(ctx, readCompression, stats, archive))
-  // 插件卸载时清理所有注册的钩子
-  return () => {
-    for (const cleanup of modules) cleanup()
+  // [audit-fix A6] archive.dispose() 是 async：同步 for 循环会丢弃返回值，卸载后仍可能写盘。
+  // 逐个 await，单模块清理失败不阻断其余模块。
+  return async () => {
+    for (const cleanup of modules) { try { await cleanup() } catch { /* 单模块清理失败不阻断其余 */ } }
     stats.dispose()
   }
 }
