@@ -29,6 +29,11 @@ export function createArchiveModule(ctx, config, deps = {}) {
   const io = deps.fs ?? fs
   const boot = randomUUID()
   const states = new Map(), agents = new Map(), listeners = [], disposers = []
+  // [audit-fix A4] 不设容量上限：index/seen 只是磁盘 JSONL 的内存镜像，截断它们会让
+  // 「文件里还在的记录用原 key 查不到」。生命周期收口改由 session/disposed 释放引用（s.session = null），
+  // 不用丢索引换内存。只有等待表累积过快时的一次性告警位保留。
+  const MAX_WAITING_WARN = 512
+  let waitingWarned = false
   const defineTool = deps.defineTool ?? resolveDefineTool()
   let closed = false
   let sessionStore = null
@@ -36,7 +41,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
   function state(session) {
     let s = states.get(session.id)
     if (!s) {
-      s = { session, scan: 0, pending: new Map(), seen: new Set(), index: [], roots: new Set(),
+      s = { sid: session.id, session, orphan: false, scan: 0, pending: new Map(), seen: new Set(), index: [], roots: new Set(),
         initialized: new Set(), serial: Promise.resolve(), error: null, failedKey: null, retry: 0,
         durable: -1, file: null, bytes: 0, tools: new Set(), coverage: '启用前的流片段无法补录；历史消息仅按宿主仍保存的事件回填。' }
       states.set(session.id, s)
@@ -68,7 +73,8 @@ export function createArchiveModule(ctx, config, deps = {}) {
     return { key: record.key, file, offset, bytes, seq: record.seq, role: roleOf(record), time: record.time,
       excerpt: textOf(record).slice(0, 180) }
   }
-  const prefix = s => hash(String(s.session.id)).slice(0, 32) + '-'
+  const prefix = s => hash(String(s.sid ?? s.session.id)).slice(0, 32) + '-'
+  // [audit-fix A10] 已关闭会话保留 sid，孤儿状态仍能算出段文件名。
   async function loadRoot(s, root) {
     if (s.initialized.has(root)) return
     let names
@@ -106,7 +112,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
       try {
         for await (const line of lines) {
           const bytes = Buffer.byteLength(line) + 1, record = JSON.parse(line)
-          if (record.v !== 1 || record.sessionId !== s.session.id || typeof record.key !== 'string') throw new Error('归档记录格式或会话不匹配')
+          if (record.v !== 1 || record.sessionId !== (s.sid ?? s.session.id) || typeof record.key !== 'string') throw new Error('归档记录格式或会话不匹配')
           loaded.push(metadata(record, file, offset, bytes)); offset += bytes
         }
       } finally { lines.close() }
@@ -165,7 +171,8 @@ export function createArchiveModule(ctx, config, deps = {}) {
     if (s.failedKey === key) throw s.error
     const run = s.serial.then(async () => {
       if (s.failedKey === key) throw s.error
-      try { collect(s); await commit(s, cfg) }
+      // 孤儿状态（会话已关闭但仍有未落盘数据）不再回填会话事件，只提交已有的 pending。
+      try { if (s.session) collect(s); await commit(s, cfg) }
       catch (err) {
         s.error = err; s.failedKey = key
         console.warn('[dsh-token-optimizer] 原文归档失败，请查看 /token-status，重试、修改目录或明确关闭归档。错误代码：' + (err.code ?? err.name))
@@ -220,7 +227,17 @@ export function createArchiveModule(ctx, config, deps = {}) {
     const entry = agents.get(agent.id)
     if (!read().enabled) return next()
     const s = state(agent.session)
-    for (const message of messages) { input(s, message, 'pre-step'); entry.waiting.set(message.id, copy(message)) }
+    for (const message of messages) {
+      input(s, message, 'pre-step')
+      // [audit-fix A4] 等待表按 message.id 对齐清理；对齐失败时必须仍有硬上限，否则深拷贝消息无界堆积
+      // [audit-fix A11] 回滚集合跟随本批次生命周期，不做固定条数截断：
+      // 旧实现 MAX_WAITING=32 时第 33 条会把第 1 条挤出等待表，restore() 只能放回 32 条。
+      if (entry.waiting.size >= MAX_WAITING_WARN && !waitingWarned) {
+        waitingWarned = true
+        console.warn('[dsh-token-optimizer] 归档等待回滚的消息数超过 ' + MAX_WAITING_WARN + '，保留全部以免丢失原文；如持续增长请查看 /token-status')
+      }
+      entry.waiting.set(message.id, copy(message))
+    }
     try {
       await ensure(agent.session, { signal, wait: true })
       abort(signal)
@@ -319,6 +336,9 @@ export function createArchiveModule(ctx, config, deps = {}) {
   }
   function mount(agent) {
     if (!agent?.session || closed) return
+    // [audit-fix A5] 归档关闭时不再把 agent 存进 agents（旧实现先建条目再判断开关，
+    // 关闭状态下每个 agent 仍被钉住，直到 agent/disposed 恰好到达）
+    if (!read().enabled && !agents.has(agent.id)) return
     let entry = agents.get(agent.id)
     if (!entry) { entry = { agent, waiting: new Map(), life: randomUUID(), dispose: null }; agents.set(agent.id, entry) }
     if (!read().enabled || entry.dispose || !defineTool || !agent.ctx?.tools?.register) return
@@ -339,10 +359,46 @@ export function createArchiveModule(ctx, config, deps = {}) {
   function on(name, fn, options) { ctx.on(name, fn, options); listeners.push([name, fn]) }
   on('agent/pre-step', preStep, { prepend: true })
   on('llm/stream', request, { prepend: true })
+  // [audit-fix A13] 归档失败必须传回宿主：宿主据此提示用户改目录或明确关闭归档，
+  // 不能在这里 catch 掉——静默吞掉后调用方以为已落盘，原文只留在内存里。
   on('session/flush', session => ensure(session))
   on('session/event', onEvent)
   on('agent/assistant-stream', stream)
   on('agent/created', p => mount(p.agent))
+  // [audit-fix A10] 会话结束不等于数据已持久化：pending 非空时保留状态并改为孤儿重试，
+  // 只有 pending 为空才真正释放（index/seen 可从磁盘重建）。
+  on('session/disposed', session => {
+    const id = session?.id
+    if (id === undefined) return
+    const st = states.get(id)
+    if (!st) return
+    st.sid = id
+    st.session = null
+    st.tools.clear()
+    if (st.pending.size) {
+      // [audit-fix A13] 归档关闭时关会话不自动写盘：已关闭的归档不产生新文件，
+      // 未落盘内容原样保留在 pending 里，等用户重新开启归档或显式重试。
+      if (!read().enabled) return
+      st.orphan = true
+      flushOrphan(st)
+      return
+    }
+    st.seen.clear(); st.index.length = 0; st.roots.clear()
+    states.delete(id)
+  })
+  // 孤儿提交走同一条 serial 链，按 key 去重；失败保留 pending 等下一次归档活动重试。
+  function flushOrphan(s) {
+    const run = s.serial.then(async () => {
+      if (!s.pending.size) return
+      try { await commit(s, read()) }
+      catch (err) {
+        s.error = err; s.failedKey = keyOf(s, read())
+        console.warn('[dsh-token-optimizer] 会话关闭后原文归档仍未落盘，已保留待写内容：' + (err.code ?? err.name))
+      }
+    })
+    s.serial = run.catch(() => {})
+    return run
+  }
   on('agent/disposed', p => {
     const e = agents.get(p.agent?.id)
     if (e) { restore(e); e.dispose?.(); state(e.agent.session).tools.delete(e.agent.id); agents.delete(e.agent.id) }
@@ -374,7 +430,15 @@ export function createArchiveModule(ctx, config, deps = {}) {
       sessionStore = null
       for (const [name, fn] of listeners) ctx.off?.(name, fn)
       for (const e of agents.values()) { restore(e); e.dispose?.() }
-      for (const d of disposers) await d?.()
+      // [audit-fix A12] register/effect 的返回值有两种形状（函数或 { dispose } 句柄），
+      // 旧实现统一当函数调，拿到句柄时 dispose() 直接抛 "d is not a function"，
+      // 卸载中途中断——后面的 disposer 不再执行，states 的 serial 也不再等待。
+      for (const d of disposers.splice(0)) {
+        try {
+          if (typeof d === 'function') await d()
+          else if (typeof d?.dispose === 'function') await d.dispose()
+        } catch (err) { console.warn('[dsh-token-optimizer] archive 卸载项失败: ' + (err?.message ?? err)) }
+      }
       await Promise.all([...states.values()].map(s => s.serial))
     },
   }
