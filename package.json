@@ -1,6 +1,6 @@
 {
   "name": "@zoria-lind/dsh-token-optimizer",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "分层 Token 优化管道:输出阶梯 / 工具裁剪与 MCP 懒加载 / 压缩设置与状态 / runtime 原文归档,基于 DSH 真实插件 API",
   "license": "MIT",
   "type": "module",
@@ -31,13 +31,14 @@
       "patch": "./cordis.patch.yml"
     },
     "compatibility": {
-      "dsh": ">=0.1.5-rc.1 <0.1.6-0 || >=0.1.6-rc.0 <0.1.7-0 || >=0.1.7-rc.0 <0.2.0-0 || >=0.2.0-rc.0 <0.2.2-0",
+      "dsh": ">=0.1.5-rc.1 <0.1.6-0 || >=0.1.6-rc.0 <0.1.7-0 || >=0.1.7-rc.0 <0.2.0-0 || >=0.2.0-rc.0 <0.2.2-0 || >=0.2.2-rc.0 <0.3.0-0",
       "dshReleases": {
         "0.1.5-rc.1": "compatible",
         "0.1.5-rc.2": "compatible",
         "0.1.7-rc.1": "compatible",
         "0.2.0-rc.2": "compatible",
-        "0.2.1-rc.2": "compatible"
+        "0.2.1-rc.2": "compatible",
+        "0.2.2-rc.1": "compatible"
       }
     },
     "pluginType": "feature",
