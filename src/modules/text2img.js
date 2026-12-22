@@ -475,8 +475,8 @@ export function createText2imgModule(ctx, config, stats, deps = {}) {
           originalFile = effectiveConfig.saveOriginal ? saveOriginal(text, originalDir) : null
           if (effectiveConfig.summaryCache) summaryCache.write(hash, summary, originalFile, promptHash)
         }
-        const marker = originalFile ? `(original text: ${originalFile})` : '(original text not saved to disk)'
-        const replaced = `[dsh-token-optimizer text2img: oversized text was rendered into images and summarized by a vision model (the digest may be inaccurate; before citing any detail you must read the original file to verify — do not guess from the digest) ${marker}${cacheHit ? '(digest from disk cache)' : ''}]\n\n${summary}`
+        const marker = originalFile ? `(original: ${originalFile})` : '(original not on disk)'
+        const replaced = `[dsh-token-optimizer text2img: rendered as images and vision-summarized (may be wrong; read the original file before citing; do not guess) ${marker}${cacheHit ? '(digest cached)' : ''}]\n\n${summary}`
         if (replaced.length < text.length) {
           savedChars += text.length - replaced.length
           out.push({ ...message, content: [{ type: 'text', text: replaced }] })
