@@ -74,12 +74,12 @@ export function createStats() {
   function formatReport() {
     const c = Object.fromEntries(counters)
     const lines = []
-    lines.push('── dsh-token-optimizer 会话统计 ──')
+    lines.push('── dsh-token-optimizer session stats ──')
     for (const [key, value] of Object.entries(c)) {
       lines.push(`  ${key}: ${value}`)
     }
     const totalChars = samples.reduce((sum, s) => sum + (s.savedChars ?? 0), 0)
-    if (totalChars > 0) lines.push(`  共节省约 ${totalChars.toLocaleString()} 字符(压缩/去重)`)
+    if (totalChars > 0) lines.push(`  Saved approx. ${totalChars.toLocaleString()} chars (compaction/dedup)`)
     return lines.join('\n')
   }
 

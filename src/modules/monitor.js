@@ -51,21 +51,21 @@ export function createMonitorModule(ctx, config, stats) {
 
   const handler = async (session) => {
     const snapshot = stats.snapshot()
-    const lines = ['── dsh-token-optimizer 会话统计 ──']
+    const lines = ['── dsh-token-optimizer session stats ──']
     for (const [key, value] of Object.entries(snapshot.counters)) {
       lines.push(`  ${key}: ${value}`)
     }
     const totalChars = snapshot.samples.reduce((sum, s) => sum + (s.savedChars ?? 0), 0)
-    if (totalChars > 0) lines.push(`  共节省约 ${totalChars.toLocaleString()} 字符(压缩/去重/采样/摘要)`)
+    if (totalChars > 0) lines.push(`  Saved approx. ${totalChars.toLocaleString()} chars (compaction/dedup/sampling/digest)`)
 
     // v2:模型真实用量与缓存命中率(会话内聚合的 usage)
     const agg = usageBySession.get(session)
     if (agg && agg.events > 0) {
       const totalInput = agg.inputTokens + agg.cacheReadTokens
       const hitRate = totalInput > 0 ? `${((agg.cacheReadTokens / totalInput) * 100).toFixed(1)}%` : 'n/a'
-      lines.push(`  模型 usage: 请求 ${agg.events} 次, 输入 ${agg.inputTokens.toLocaleString()} / 缓存命中 ${agg.cacheReadTokens.toLocaleString()} / 输出 ${agg.outputTokens.toLocaleString()} token`)
-      lines.push(`  缓存命中率: ${hitRate}(= 缓存命中 / (输入 + 缓存命中))`)
-      if (agg.reasoningTokens > 0) lines.push(`  推理 token: ${agg.reasoningTokens.toLocaleString()}`)
+      lines.push(`  Model usage: ${agg.events} requests, input ${agg.inputTokens.toLocaleString()} / cache hits ${agg.cacheReadTokens.toLocaleString()} / output ${agg.outputTokens.toLocaleString()} tokens`)
+      lines.push(`  Cache hit rate: ${hitRate} (= cache hits / (input + cache hits))`)
+      if (agg.reasoningTokens > 0) lines.push(`  Reasoning tokens: ${agg.reasoningTokens.toLocaleString()}`)
     }
 
     // 尝试读取内置 token meter 数据(存在时)
@@ -74,7 +74,7 @@ export function createMonitorModule(ctx, config, stats) {
       if (ctx.tokenMeter && typeof ctx.tokenMeter.measure === 'function') {
         const m = await ctx.tokenMeter.measure(session)
         if (m && typeof m.totalTokens === 'number') {
-          meterLine = `  上下文 surfaceTokens: ${m.surfaceTokens ?? '?'} / totalTokens: ${m.totalTokens}`
+          meterLine = `  Context surfaceTokens: ${m.surfaceTokens ?? '?'} / totalTokens: ${m.totalTokens}`
           lines.push(meterLine)
         }
       }

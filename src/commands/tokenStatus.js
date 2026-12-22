@@ -3,19 +3,19 @@ import { compressionMode } from '../config.js'
 import { computePressure, compressionServices } from '../modules/compactionDriver.js'
 
 const labels = {
-  running: '摘要请求处理中（是否已调用模型尚未确认）',
-  success: '成功', noop: '无可清理/无安全有效摘要区段',
-  observed: '仅观测，未压缩', below: '未达到触发条件',
-  unavailable: '所需服务不可用', noPressure: '无法取得可靠读数',
-  noHistory: '无法读取轮数', minTurns: '轮数不足', limit: '达到成功次数上限',
-  busy: '内核忙（手动压缩、队列或其他维护占用）', backedOff: '检测到占用，本会话已停止自动摘要',
-  backoff: '同一历史短暂退避，尚未重试', cancelled: '已取消',
-  timeout: '超时', failed: '失败', unknown: '失败（原因未分类）',
-  result: '失败（内核返回无效结果）',
+  running: 'Digest request in progress (model call not yet confirmed)',
+  success: 'Success', noop: 'Nothing to clean / no safe digestible segment',
+  observed: 'Observed only, not compacted', below: 'Below trigger threshold',
+  unavailable: 'Required service unavailable', noPressure: 'No reliable reading available',
+  noHistory: 'Cannot read turn count', minTurns: 'Too few turns', limit: 'Success limit reached',
+  busy: 'Kernel busy (manual compaction, queue or other maintenance)', backedOff: 'Busy detected; auto-digest stopped for this session',
+  backoff: 'Brief backoff on same history, not retried yet', cancelled: 'Cancelled',
+  timeout: 'Timed out', failed: 'Failed', unknown: 'Failed (cause unclassified)',
+  result: 'Failed (kernel returned invalid result)',
 }
-const modeLabel = { legacy: '旧驱动', layered: '分层', off: '插件自动压缩关闭' }
+const modeLabel = { legacy: 'Legacy driver', layered: 'Layered', off: 'Plugin auto-compaction off' }
 const pct = (v) => (v * 100).toFixed(1) + '%'
-const tokens = (p) => p ? String(p.totalTokens) : '不可用'
+const tokens = (p) => p ? String(p.totalTokens) : 'n/a'
 
 export function registerTokenStatusCommand(ctx, config, stats, archive) {
   const read = typeof config === 'function' ? config : () => config
@@ -27,7 +27,7 @@ export function registerTokenStatusCommand(ctx, config, stats, archive) {
     try {
       disposers.push(svc.commands.register({
         name: 'token-status',
-        description: '查看生效的压缩控制器、阈值、尝试/成功次数与最近读数',
+        description: 'Show the active compaction controller, thresholds, attempt/success counts and latest readings',
         handler(invocation) {
           try {
             const current = read()
@@ -41,40 +41,40 @@ export function registerTokenStatusCommand(ctx, config, stats, archive) {
               mode === 'legacy' ? cfg.contextWindow : cfg.sessionWindowFallback,
             ) : null
             const lines = [
-              '当前控制器：' + modeLabel[mode] + '（内核安全压缩仍由宿主控制）',
+              'Active controller: ' + modeLabel[mode] + ' (kernel safety compaction is still controlled by the host)',
               mode === 'legacy'
-                ? '旧驱动阈值：' + pct(cfg.pressureRatio) + '；至少 ' + cfg.minTurns + ' 轮、' + cfg.minTokens + ' 估算 token'
-                : '分层阈值：观测 ' + pct(current.layeredCompact.lowRatio) + ' / 工具历史清理 ' + pct(current.layeredCompact.midRatio) + ' / 模型摘要 ' + pct(current.layeredCompact.highRatio) + (mode === 'off' ? '（当前未启用）' : ''),
-              '设置生效：保存后下一次检查采用新值；已经开始的操作使用原配置快照。',
-              p ? '压力比 ' + pct(p.ratio) + '（估算已用 ' + p.totalTokens + ' / 窗口 ' + p.window + '；窗口来源:' + (p.windowSource === 'event' ? 'request/context 声明，非容量实测' : '回落值，实际占用率不确定') + '）'
-                : '压力比:不可用（缺少会话或有效计量）',
-              '以下为本插件在当前 agent 的记录；内核自动/手动/其他插件触发不计入。',
-              '观测层触发 ' + (c['layeredCompact.observed'] ?? 0) + ' 次（不降压力）',
-              '工具历史清理：' + (c['layeredCompact.lossless'] ?? 0) + ' 次生效 / ' + (c['layeredCompact.pruneNoop'] ?? 0) + ' 次无变化 / ' + (c['layeredCompact.pruneUnavailable'] ?? 0) + ' 次服务缺失',
-              '清理累计减少上下文估算量 ' + (c['layeredCompact.pruneSavedTokens'] ?? 0) + ' token（不等于账单净节省）',
-              '分层模型摘要：尝试 ' + (c['layeredCompact.attempts'] ?? 0) + ' / 成功 ' + (c['layeredCompact.lossy'] ?? 0) + ' / 无有效区段 ' + (c['layeredCompact.noop'] ?? 0),
-              '旧驱动模型摘要：尝试 ' + (c['compactionDriver.triggers'] ?? 0) + ' / 成功 ' + (c['compactionDriver.completed'] ?? 0) + ' / 无有效区段 ' + (c['compactionDriver.code.noop'] ?? 0),
+                ? 'Legacy driver threshold: ' + pct(cfg.pressureRatio) + '; at least ' + cfg.minTurns + ' turns, ' + cfg.minTokens + ' estimated tokens'
+                : 'Layered thresholds: observe ' + pct(current.layeredCompact.lowRatio) + ' / tool-history cleanup ' + pct(current.layeredCompact.midRatio) + ' / model digest ' + pct(current.layeredCompact.highRatio) + (mode === 'off' ? ' (currently disabled)' : ''),
+              'Settings: saved values apply at the next check; work already in progress uses the old config snapshot.',
+              p ? 'Pressure ratio ' + pct(p.ratio) + ' (estimated used ' + p.totalTokens + ' / window ' + p.window + '; window source: ' + (p.windowSource === 'event' ? 'request/context declaration, not measured capacity' : 'fallback value, actual occupancy uncertain') + ')'
+                : 'Pressure ratio: n/a (no session or no valid meter)',
+              'Counts below are this plugin\'s records for the current agent; kernel auto/manual/other-plugin triggers are not included.',
+              'Observer-layer triggers: ' + (c['layeredCompact.observed'] ?? 0) + ' (no pressure reduction)',
+              'Tool-history cleanup: ' + (c['layeredCompact.lossless'] ?? 0) + ' effective / ' + (c['layeredCompact.pruneNoop'] ?? 0) + ' no-op / ' + (c['layeredCompact.pruneUnavailable'] ?? 0) + ' service missing',
+              'Cleanup reduced the estimated context by ' + (c['layeredCompact.pruneSavedTokens'] ?? 0) + ' tokens in total (not a net billing saving)',
+              'Layered model digest: attempts ' + (c['layeredCompact.attempts'] ?? 0) + ' / success ' + (c['layeredCompact.lossy'] ?? 0) + ' / no-digestible-segment ' + (c['layeredCompact.noop'] ?? 0),
+              'Legacy-driver model digest: attempts ' + (c['compactionDriver.triggers'] ?? 0) + ' / success ' + (c['compactionDriver.completed'] ?? 0) + ' / no-digestible-segment ' + (c['compactionDriver.code.noop'] ?? 0),
             ]
             const issues = Object.entries(c).filter(([key]) => /(?:failed\.|code\.(?:busy|cancelled)$|backedOff$)/.test(key))
-            if (issues.length) lines.push('异常/退避计数：' + issues.map(([k, v]) => k + '=' + v).join('，'))
+            if (issues.length) lines.push('Error/backoff counters: ' + issues.map(([k, v]) => k + '=' + v).join(', '))
             const recent = snapshot.samples.filter((s) => s.module === 'compression').slice(-6)
             for (const s of recent) {
-              lines.push(s.at + ' ' + modeLabel[s.controller] + '/' + ({ check: '检查', prune: '工具历史清理', summary: '模型摘要' }[s.stage] ?? s.stage)
-                + '：' + (labels[s.status] ?? ('失败（' + s.status + '）'))
-                + '；估算 token ' + tokens(s.before) + ' → ' + tokens(s.after)
-                + (s.before && s.after ? '（本次变化 ' + (s.before.totalTokens - s.after.totalTokens) + '）' : '')
-                + (s.durationMs !== undefined ? '；耗时 ' + s.durationMs + 'ms' : '')
-                + '；模型调用 ' + (s.modelCall === true ? '是' : s.modelCall === false ? '否' : '未确认'))
+              lines.push(s.at + ' ' + modeLabel[s.controller] + '/' + ({ check: 'check', prune: 'tool-history cleanup', summary: 'model digest' }[s.stage] ?? s.stage)
+                + ': ' + (labels[s.status] ?? ('Failed (' + s.status + ')'))
+                + '; estimated tokens ' + tokens(s.before) + ' → ' + tokens(s.after)
+                + (s.before && s.after ? ' (change ' + (s.before.totalTokens - s.after.totalTokens) + ')' : '')
+                + (s.durationMs !== undefined ? '; took ' + s.durationMs + 'ms' : '')
+                + '; model call ' + (s.modelCall === true ? 'yes' : s.modelCall === false ? 'no' : 'unconfirmed'))
             }
-            lines.push('摘要模型本身的 token 消耗/API 费用：宿主未提供逐次 usage，本插件不推算账单净节省。')
-            lines.push('runtime 原文归档：' + (archive ? JSON.stringify(archive.status(agent?.session)) : '未挂载'))
+            lines.push('Token use / API cost of the summarizer model itself: the host provides no per-call usage, so this plugin does not estimate net billing savings.')
+            lines.push('Runtime raw archive: ' + (archive ? JSON.stringify(archive.status(agent?.session)) : 'not mounted'))
             return { kind: 'success', text: lines.join('\n') }
           } catch (err) {
-            return { kind: 'error', text: 'token-status 失败：' + (err?.message ?? err) }
+            return { kind: 'error', text: 'token-status failed: ' + (err?.message ?? err) }
           }
         },
       }))
-    } catch (err) { ctx.logger?.warn?.('token-status 注册失败：%s', err?.message ?? err) }
+    } catch (err) { ctx.logger?.warn?.('token-status registration failed: %s', err?.message ?? err) }
   })
   return () => {
     active = false

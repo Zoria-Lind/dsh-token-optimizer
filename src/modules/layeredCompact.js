@@ -83,14 +83,14 @@ export function createLayeredCompactModule(ctx, config, stats) {
     }
   }
   const onDisposed = ({ agent } = {}) => {
-    states.get(agent?.id)?.abort?.abort(new DOMException('会话已关闭', 'AbortError'))
+    states.get(agent?.id)?.abort?.abort(new DOMException('Session closed', 'AbortError'))
     states.delete(agent?.id)
   }
   ctx.on('agent/status', onStatus)
   ctx.on('agent/disposed', onDisposed)
   return () => {
     active = false
-    for (const st of states.values()) st.abort?.abort(new DOMException('插件已卸载', 'AbortError'))
+    for (const st of states.values()) st.abort?.abort(new DOMException('Plugin unloaded', 'AbortError'))
     states.clear()
     services.dispose()
     summaries.dispose()
