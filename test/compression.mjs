@@ -194,16 +194,16 @@ export async function runCompressionChecks(check) {
     await idle(ctx, a)
     expect('初始控制器、触发与状态一致', () => {
       assert.equal(calls, 1)
-      assert.match(ctx.status(a).text, /Active controller: Legacy driver/)
-      assert.match(ctx.status(a).text, /Legacy-driver model digest: attempts 1 \/ success 1/)
+      assert.match(ctx.status(a).text, /当前控制器：旧驱动/)
+      assert.match(ctx.status(a).text, /旧驱动模型摘要：尝试 1 \/ 成功 1/)
     })
     current.layered = { ...current.layered, enabled: true, highRatio: 0.8 }
     await idle(ctx, a)
     expect('不用重挂插件切换分层，旧驱动互斥', () => {
       assert.equal(prunes, 1)
       assert.equal(calls, 1)
-      assert.match(ctx.status(a).text, /Active controller: Layered/)
-      assert.match(ctx.status(a).text, /model digest 80.0%/)
+      assert.match(ctx.status(a).text, /当前控制器：分层/)
+      assert.match(ctx.status(a).text, /模型摘要 80.0%/)
     })
     current.layered = { ...current.layered, highRatio: 0.6 }
     await idle(ctx, a)
@@ -214,13 +214,13 @@ export async function runCompressionChecks(check) {
     expect('关闭后不再动作；记录仍在且内核安全机制标明', () => {
       assert.equal(calls, 2)
       assert.equal(prunes, 2)
-      assert.match(ctx.status(a).text, /Active controller: Plugin auto-compaction off/)
-      assert.match(ctx.status(a).text, /kernel safety compaction is still controlled by the host/)
-      assert.match(ctx.status(a).text, /Runtime raw archive: .*"enabled":false/)
+      assert.match(ctx.status(a).text, /当前控制器：插件自动压缩关闭/)
+      assert.match(ctx.status(a).text, /内核安全压缩仍由宿主控制/)
+      assert.match(ctx.status(a).text, /原文归档：.*"enabled":false/)
     })
     let writes = 0
     expect('宿主写盘前校验拒绝交叉阈值', () => {
-      assert.throws(() => { ctx.validate({ ...quiet, layeredCompact: { highRatio: 0.4 } }); writes++ }, /threshold/)
+      assert.throws(() => { ctx.validate({ ...quiet, layeredCompact: { highRatio: 0.4 } }); writes++ }, /阈值/)
       assert.equal(writes, 0)
     })
     const saved = { ...quiet, compactionDriver: current.legacy, layeredCompact: current.layered }
@@ -228,8 +228,8 @@ export async function runCompressionChecks(check) {
     const next = context({ tokenMeter: { measure: () => ({ totalTokens: 70000 }) } })
     const stop = apply(next, saved)
     expect('保存数据重启后控制器与阈值一致；无摘要服务不拖垮插件', () => {
-      assert.match(next.status(a).text, /Active controller: Plugin auto-compaction off/)
-      assert.match(next.status(a).text, /model digest 60.0%/)
+      assert.match(next.status(a).text, /当前控制器：插件自动压缩关闭/)
+      assert.match(next.status(a).text, /模型摘要 60.0%/)
     })
     stop()
   }
@@ -272,11 +272,17 @@ export async function runCompressionChecks(check) {
     })
   } else console.log('  host contract checks skipped (set DSH_OPTIMIZER_HOST_FIXTURE for installed-host fixtures)')
 
-  // 逻辑层模拟 React/slot/configForms；不冒充真实桌面视觉验收。
+  // 逻辑层模拟 React/slot/configForms + DSH locale 服务；不冒充真实桌面视觉验收。
   const clientSource = readFileSync(new URL('../src/client.js', import.meta.url), 'utf8')
-  function ui(initial, mutateResult = true) {
+  const LOCALE_NS = 'token-optimizer.panel'
+  // options.locale：界面语言（默认 zh 保持既有用例）；options.locale === null 模拟没有 locale 服务的旧宿主。
+  function ui(initial, mutateResult = true, options = {}) {
     let snapshot = initial, component, module, cursor = 0, renderedHooks, writes = [], disposed = 0
     const states = [], effects = []
+    const withLocale = options.locale !== null
+    let active = options.locale ?? 'zh'
+    const dictionaries = new Map()
+    const localeSubscribers = new Set()
     const react = {
       createElement(type, props, ...children) { return { type, props: { ...props, children: children.flat() } } },
       useSyncExternalStore() { cursor++; return snapshot },
@@ -295,37 +301,72 @@ export async function runCompressionChecks(check) {
       getSnapshot: () => snapshot, subscribe: () => () => {},
       async mutate(ops) { writes.push(ops); if (mutateResult instanceof Error) throw mutateResult; return mutateResult },
     }
+    const locale = {
+      register(ns, dicts) {
+        assert.ok(!dictionaries.has(ns), 'duplicate namespace ' + ns)
+        dictionaries.set(ns, dicts)
+        return () => { if (dictionaries.get(ns) === dicts) dictionaries.delete(ns) }
+      },
+      bind(ns) {
+        return (key, params) => {
+          const dicts = dictionaries.get(ns) ?? {}
+          const dict = dicts[active] ?? dicts.en ?? {}
+          const template = Object.prototype.hasOwnProperty.call(dict, key) ? dict[key] : (dicts.en ?? {})[key]
+          if (template === undefined) return key
+          return params ? template.replace(/\{(\w+)\}/g, (match, name) => (name in params ? String(params[name]) : match)) : template
+        }
+      },
+      getSnapshot: () => ({ active, revision: 0 }),
+      subscribe(fn) { localeSubscribers.add(fn); return () => { localeSubscribers.delete(fn) } },
+    }
     const cleanup = module.apply({
-      slots: { register(meta, view) { assert.equal(meta.name, 'settings.general.item'); assert.equal(typeof view, 'function'); component = view; return () => { disposed++ } } },
+      get: (name) => (name === 'locale' && withLocale ? locale : undefined),
+      slots: {
+        register(meta, view) {
+          assert.equal(meta.name, 'settings.general.item'); assert.equal(typeof view, 'function')
+          assert.equal(meta.locale, withLocale ? LOCALE_NS : undefined)
+          component = view; return () => { disposed++ }
+        },
+      },
       configForms: { get: () => form, whileServed: () => () => { disposed++ } },
     })
-    const render = () => { cursor = 0; const tree = component(); renderedHooks = cursor; return tree }
+    // 渲染器为声明了 locale 命名空间的条目合成 t seat。
+    const render = () => {
+      cursor = 0
+      const tree = withLocale ? component({ t: locale.bind(LOCALE_NS) }) : component()
+      renderedHooks = cursor; return tree
+    }
     const all = (tree) => typeof tree !== 'object' || !tree ? [] : [tree, ...tree.props.children.flatMap(all)]
     const text = (tree) => typeof tree === 'string' ? tree : tree?.props ? tree.props.children.map(text).join(' ') : ''
     const input = (label) => all(render()).find((n) => n.props['aria-label'] === label)
     const click = (label) => all(render()).find((n) => n.type === 'button' && (!label || text(n) === label)).props.onClick()
-    return { render, text, input, click, writes, hooks: () => renderedHooks, cleanup, disposed: () => disposed, setSnapshot(value) { snapshot = value } }
+    return {
+      render, text, input, click, writes, hooks: () => renderedHooks, cleanup, disposed: () => disposed,
+      setSnapshot(value) { snapshot = value },
+      setLocale(id) { active = id; for (const fn of [...localeSubscribers]) fn() },
+      dictionaries: () => dictionaries,
+    }
   }
   const ready = { status: 'ready', writable: true, value: resolveConfig({}) }
   {
     const view = ui(ready)
     expect('通用设置包含独立阈值、策略和仅观测说明', () => {
-      assert.ok(view.input('Tool-history cleanup threshold'))
-      assert.ok(view.input('Model digest threshold'))
-      assert.match(view.text(view.render()), /observe only, no compaction/)
-      assert.equal(view.input('Automatic compaction policy').props.value, 'legacy')
+      assert.ok(view.input('工具历史清理阈值'))
+      assert.ok(view.input('模型摘要阈值'))
+      assert.match(view.text(view.render()), /仅观测，不压缩/)
+      assert.equal(view.input('自动压缩策略').props.value, 'legacy')
     })
-    view.input('Model digest threshold').props.onChange({ target: { value: '' } })
+    view.input('模型摘要阈值').props.onChange({ target: { value: '' } })
     await view.click()
     expect('清空输入不写 0、不发保存请求', () => {
       assert.equal(view.writes.length, 0)
-      assert.match(view.text(view.render()), /Not saved/)
+      assert.match(view.text(view.render()), /未保存/)
     })
-    view.input('Model digest threshold').props.onChange({ target: { value: '45' } })
+    view.input('模型摘要阈值').props.onChange({ target: { value: '45' } })
     await view.click()
     expect('交叉阈值在客户端拒绝', () => assert.equal(view.writes.length, 0))
-    view.input('Model digest threshold').props.onChange({ target: { value: '75' } })
-    view.input('Automatic compaction policy').props.onChange({ target: { value: 'layered' } })
+    view.input('模型摘要阈值').props.onChange({ target: { value: '75' } })
+    view.input('自动压缩策略').props.onChange({ target: { value: 'layered' } })
     await view.click()
     expect('一次原子提交两个开关与全部阈值，明确生效时机', () => {
       assert.equal(view.writes.length, 1)
@@ -333,7 +374,7 @@ export async function runCompressionChecks(check) {
       const ops = JSON.parse(JSON.stringify(view.writes[0]))
       assert.deepEqual(ops.slice(0, 2).map((o) => o.value), [true, false])
       assert.equal(ops[4].value, 0.75)
-      assert.match(view.text(view.render()), /the next compaction check uses the new config/)
+      assert.match(view.text(view.render()), /下一次压缩检查采用新配置/)
     })
     view.cleanup()
     view.cleanup()
@@ -342,30 +383,30 @@ export async function runCompressionChecks(check) {
   {
     const view = ui(ready)
     expect('归档UI默认关闭且提供目录、独立保存与重试', () => {
-      assert.equal(view.input('Enable raw archive').props.checked, false)
-      assert.ok(view.input('Raw archive directory'))
-      assert.match(view.text(view.render()), /A write failure blocks the relevant requests/)
+      assert.equal(view.input('启用原文归档').props.checked, false)
+      assert.ok(view.input('原文归档目录'))
+      assert.match(view.text(view.render()), /写盘失败会阻止相关请求/)
     })
-    view.input('Enable raw archive').props.onChange({ target: { checked: true } })
-    await view.click('Save archive settings')
+    view.input('启用原文归档').props.onChange({ target: { checked: true } })
+    await view.click('保存归档设置')
     expect('归档空路径拒绝保存', () => assert.equal(view.writes.length, 0))
-    view.input('Raw archive directory').props.onChange({ target: { value: 'D:\\synthetic\\archive' } })
-    await view.click('Save archive settings')
+    view.input('原文归档目录').props.onChange({ target: { value: 'D:\\synthetic\\archive' } })
+    await view.click('保存归档设置')
     expect('归档单独原子保存且不改压缩阈值、不假报落盘', () => {
       assert.equal(view.writes.length, 1)
       assert.ok(view.writes[0].every(op => op.path[0] === 'archive'))
-      assert.match(view.text(view.render()), /see \/token-status for write status/)
+      assert.match(view.text(view.render()), /写盘状态请查看/)
     })
     view.setSnapshot({ ...ready, value: { ...ready.value, archive: { enabled: true, directory: 'D:\\old', previousDirectories: [], retryGeneration: 8 } } })
     view.render(); view.render()
-    view.input('Raw archive directory').props.onChange({ target: { value: 'E:\\new' } })
-    await view.click('Save archive settings')
+    view.input('原文归档目录').props.onChange({ target: { value: 'E:\\new' } })
+    await view.click('保存归档设置')
     expect('换目录保留旧目录索引，不自动搬文件', () => assert.deepEqual(JSON.parse(JSON.stringify(view.writes.at(-1)[2].value)), ['D:\\old']))
-    await view.click('Retry archive')
+    await view.click('重试归档')
     expect('UI显式重试只更新计数且不把提交当成写盘成功', () => {
       assert.equal(view.writes.at(-1).length, 1)
       assert.equal(view.writes.at(-1)[0].value, 9)
-      assert.match(view.text(view.render()), /Retry submitted; check \/token-status/)
+      assert.match(view.text(view.render()), /已提交重试；写盘是否成功/)
     })
     view.cleanup()
   }
@@ -373,8 +414,8 @@ export async function runCompressionChecks(check) {
     const view = ui(ready, result)
     await view.click()
     expect('保存拒绝/异常不假报成功 ' + String(result), () => {
-      assert.doesNotMatch(view.text(view.render()), /Saved/)
-      assert.match(view.text(view.render()), result === null ? /Save result unconfirmed/ : /Save failed/)
+      assert.doesNotMatch(view.text(view.render()), /已保存/)
+      assert.match(view.text(view.render()), result === null ? /保存结果未确认/ : /保存失败/)
     })
     view.cleanup()
   }
@@ -382,18 +423,125 @@ export async function runCompressionChecks(check) {
     const view = ui(null)
     const initialHooks = (view.render(), view.hooks())
     expect('未就绪显示默认参考值与不可编辑，不伪称活配置', () => {
-      assert.equal(view.input('Tool-history cleanup threshold').props.disabled, true)
-      assert.match(view.text(view.render()), /defaults for reference and are not editable/)
+      assert.equal(view.input('工具历史清理阈值').props.disabled, true)
+      assert.match(view.text(view.render()), /默认参考值，不可编辑/)
     })
     view.setSnapshot(ready); view.render(); view.render()
     expect('服务从未就绪到就绪保持 hooks 数量，可编辑', () => {
       assert.equal(view.hooks(), initialHooks)
-      assert.equal(view.input('Tool-history cleanup threshold').props.disabled, false)
+      assert.equal(view.input('工具历史清理阈值').props.disabled, false)
     })
     view.setSnapshot({ ...ready, writable: false })
     expect('只读配置明确禁用保存', () => {
+      assert.equal(view.input('模型摘要阈值').props.disabled, true)
+      assert.match(view.text(view.render()), /当前配置只读/)
+    })
+    view.cleanup()
+  }
+
+  // —— DSH 界面语言跟随：面板字典、英文界面、实时切换与无 locale 服务的旧宿主 ——
+  {
+    const view = ui(ready, true, { locale: 'en' })
+    expect('面板向 DSH 语言服务注册中英双语字典，键集合一致', () => {
+      const dicts = view.dictionaries().get(LOCALE_NS)
+      assert.ok(dicts, 'namespace dictionary registered')
+      assert.deepEqual(Object.keys(dicts.zh).sort(), Object.keys(dicts.en).sort(), 'zh/en key sets match')
+      assert.ok(Object.keys(dicts.en).length > 0)
+      assert.equal(view.input('Tool-history cleanup threshold') !== undefined, true)
+    })
+    expect('英文界面标签、说明与策略选项为英文', () => {
+      const body = view.text(view.render())
+      assert.ok(view.input('Model digest threshold'))
+      assert.ok(view.input('Automatic compaction policy'))
+      assert.match(body, /Token Optimization & Compaction/)
+      assert.match(body, /Active controller: Legacy driver/)
+      assert.match(body, /observe only, no compaction/)
+      assert.match(body, /Automatic compaction policy/)
+      assert.match(body, /Save compaction settings/)
+      assert.match(body, /Save archive settings/)
+      assert.equal(view.input('Model digest threshold').props.value, '65')
+    })
+    view.input('Model digest threshold').props.onChange({ target: { value: '' } })
+    await view.click('Save compaction settings')
+    expect('英文界面校验与保存回执为英文', () => {
+      assert.equal(view.writes.length, 0)
+      assert.match(view.text(view.render()), /Not saved/)
+    })
+    view.input('Model digest threshold').props.onChange({ target: { value: '75' } })
+    await view.click('Save compaction settings')
+    expect('英文界面保存成功回执', () => {
+      assert.equal(view.writes.length, 1)
+      assert.match(view.text(view.render()), /Saved; the next compaction check uses the new config/)
+    })
+    view.setLocale('zh')
+    expect('切到中文后同一面板实时显示中文（无需重挂）', () => {
+      const body = view.text(view.render())
+      assert.ok(view.input('模型摘要阈值'))
+      assert.ok(view.input('自动压缩策略'))
+      assert.match(body, /Token 优化与压缩/)
+      assert.match(body, /当前控制器：旧驱动/)
+      assert.match(body, /保存压缩设置/)
+      assert.doesNotMatch(body, /Save compaction settings/)
+    })
+    view.setLocale('en')
+    expect('切回英文后同一面板恢复英文', () => {
+      assert.ok(view.input('Model digest threshold'))
+      assert.match(view.text(view.render()), /Token Optimization & Compaction/)
+    })
+    view.cleanup()
+  }
+  {
+    const view = ui(ready, true, { locale: 'en' })
+    expect('英文界面归档 UI 默认关闭且提供目录、独立保存与重试', () => {
+      assert.equal(view.input('Enable raw archive').props.checked, false)
+      assert.ok(view.input('Raw archive directory'))
+      assert.match(view.text(view.render()), /A write failure blocks the relevant requests/)
+    })
+    view.input('Enable raw archive').props.onChange({ target: { checked: true } })
+    await view.click('Save archive settings')
+    expect('英文界面归档空路径拒绝保存', () => assert.equal(view.writes.length, 0))
+    view.input('Raw archive directory').props.onChange({ target: { value: 'D:\\synthetic\\archive' } })
+    await view.click('Save archive settings')
+    expect('英文界面归档保存回执为英文', () => {
+      assert.equal(view.writes.length, 1)
+      assert.match(view.text(view.render()), /see \/token-status for write status/)
+    })
+    view.setSnapshot({ ...ready, value: { ...ready.value, archive: { enabled: true, directory: 'D:\\old', previousDirectories: [], retryGeneration: 8 } } })
+    view.render(); view.render()
+    await view.click('Retry archive')
+    expect('英文界面重试归档回执为英文', () => {
+      assert.equal(view.writes.at(-1)[0].value, 9)
+      assert.match(view.text(view.render()), /Retry submitted; check \/token-status/)
+    })
+    view.cleanup()
+  }
+  for (const result of [false, null, new Error('disk rejected')]) {
+    const view = ui(ready, result, { locale: 'en' })
+    await view.click('Save compaction settings')
+    expect('英文界面保存拒绝/异常不假报成功 ' + String(result), () => {
+      assert.doesNotMatch(view.text(view.render()), /Saved/)
+      assert.match(view.text(view.render()), result === null ? /Save result unconfirmed/ : /Save failed/)
+    })
+    view.cleanup()
+  }
+  {
+    const view = ui(null, true, { locale: 'en' })
+    expect('英文界面未就绪与只读提示', () => {
+      assert.equal(view.input('Tool-history cleanup threshold').props.disabled, true)
+      assert.match(view.text(view.render()), /defaults for reference and are not editable/)
+      view.setSnapshot({ ...ready, writable: false })
       assert.equal(view.input('Model digest threshold').props.disabled, true)
       assert.match(view.text(view.render()), /Current config is read-only/)
+    })
+    view.cleanup()
+  }
+  {
+    const view = ui(ready, true, { locale: null })
+    expect('无 locale 服务的旧宿主不声明 locale 命名空间并保持中文回退', () => {
+      assert.equal(view.dictionaries().size, 0)
+      assert.ok(view.input('工具历史清理阈值'))
+      assert.match(view.text(view.render()), /Token 优化与压缩/)
+      assert.match(view.text(view.render()), /当前控制器：旧驱动/)
     })
     view.cleanup()
   }

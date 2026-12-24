@@ -329,7 +329,7 @@ export function createText2imgModule(ctx, config, stats, deps = {}) {
     if (config.maxAsksPerSession > 0 && askCount >= config.maxAsksPerSession) {
       const def = defaultPathFor(nl)
       askedFingerprints.set(fp, def)
-      console.log(`[dsh-token-optimizer] text2img 本会话弹窗已达上限(${config.maxAsksPerSession}),按内容类型默认: ${def === 'img' ? 'Summarize as image' : 'Read the original text'}`)
+      console.log(`[dsh-token-optimizer] text2img 本会话弹窗已达上限(${config.maxAsksPerSession}),按内容类型默认: ${def === 'img' ? '转图摘要' : '直接阅读原文'}`)
       return def
     }
     // 询问不可用:静默降级为读原文(宁可省不到 token,不可静默丢细节)
@@ -343,15 +343,15 @@ export function createText2imgModule(ctx, config, stats, deps = {}) {
     }
 
     // 推荐项放第一位(label 带"(推荐)")——选项协议没有高亮字段
-    const imgOpt = { id: 'text2img_convert', label: nl.ok ? 'Summarize as image (recommended)' : 'Summarize as image' }
-    const rawOpt = { id: 'text2img_raw', label: nl.ok ? 'Read the original text' : 'Read the original text (recommended)' }
+    const imgOpt = { id: 'text2img_convert', label: nl.ok ? '转图摘要(推荐)' : '转图摘要' }
+    const rawOpt = { id: 'text2img_raw', label: nl.ok ? '直接阅读原文' : '直接阅读原文(推荐)' }
     const options = nl.ok ? [imgOpt, rawOpt] : [rawOpt, imgOpt]
     // 经济账:短文本转图首轮可能不赚(图片基础 token 开销),估算展示给用户
     const est = estimateEconomics(text, config)
-    const econ = `Original ≈ ${est.origTokens} tokens; as images ≈ ${est.pages} page(s) (~${est.imageTokens} tokens) + a digest ≤${est.cap} chars. For short text the first round may not save anything; it pays off in later rounds of a long session.`
+    const econ = `原文约 ${est.origTokens} token;转图 ≈ ${est.pages} 页图片(约 ${est.imageTokens} token)+ 摘要 ≤${est.cap} 字。短文本首轮可能不省,长会话后续轮次才赚。`
     const question = nl.ok
-      ? `Detected ${text.length} characters of natural-language long text. ${econ}The digest may be inaccurate (the original is always on disk for checking). How should this be handled?`
-      : `Detected ${text.length} characters of long text, classified as "${nl.reason}" (structured/code-like). ${econ}Rendering to images would damage tables and code structure, and the visual digest may be inaccurate (the original is always on disk for checking). How should this be handled?`
+      ? `检测到 ${text.length} 字符的自然语言长文本。${econ}摘要可能不准确(原文始终落盘可查)。如何处理?`
+      : `检测到 ${text.length} 字符的长文本,内容类型为「${nl.reason}」(结构性强/代码类)。${econ}转图会损坏表格与代码结构,且视觉摘要可能不准确(原文始终落盘可查)。如何处理?`
     try {
       stats?.bump('text2img.asked', 1)
       askCount += 1
@@ -363,7 +363,7 @@ export function createText2imgModule(ctx, config, stats, deps = {}) {
       let chosen
       if (timedOut) {
         chosen = defaultPathFor(nl)
-        console.log(`[dsh-token-optimizer] text2img 询问超时(${config.askTimeoutMs}ms),按内容类型默认: ${chosen === 'img' ? 'Summarize as image' : 'Read the original text'}`)
+        console.log(`[dsh-token-optimizer] text2img 询问超时(${config.askTimeoutMs}ms),按内容类型默认: ${chosen === 'img' ? '转图摘要' : '直接阅读原文'}`)
       } else {
         const selected = resp?.answers?.[0]?.selected ?? []
         const isImg = selected.some((s) => s === imgOpt.label || s === imgOpt.id)
@@ -475,8 +475,8 @@ export function createText2imgModule(ctx, config, stats, deps = {}) {
           originalFile = effectiveConfig.saveOriginal ? saveOriginal(text, originalDir) : null
           if (effectiveConfig.summaryCache) summaryCache.write(hash, summary, originalFile, promptHash)
         }
-        const marker = originalFile ? `(original: ${originalFile})` : '(original not on disk)'
-        const replaced = `[dsh-token-optimizer text2img: rendered as images and vision-summarized (may be wrong; read the original file before citing; do not guess) ${marker}${cacheHit ? '(digest cached)' : ''}]\n\n${summary}`
+        const marker = originalFile ? `(原始全文:${originalFile})` : '(原始全文未落盘)'
+        const replaced = `[dsh-token-optimizer text2img: 超长文本已渲染为图片并经视觉模型摘要(摘要可能不准确;引用任何细节前必须先 read 原文文件核对,禁止凭摘要猜测) ${marker}${cacheHit ? '(摘要命中磁盘缓存)' : ''}]\n\n${summary}`
         if (replaced.length < text.length) {
           savedChars += text.length - replaced.length
           out.push({ ...message, content: [{ type: 'text', text: replaced }] })

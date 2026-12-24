@@ -58,7 +58,7 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
   const allowed = name => (allow === null || allow.has(name)) && !deny.has(name)
   const live = gate => !closed && !gate.dead && gates.get(gate.agent.id) === gate
   function dispose(effect) {
-    try { effect?.(); return true } catch (err) { warn('Undo failed: ' + (err?.message ?? err)); return false }
+    try { effect?.(); return true } catch (err) { warn('撤销失败: ' + (err?.message ?? err)); return false }
   }
   function dropMeta(gate) {
     const effect = gate.metaDisposer
@@ -93,9 +93,9 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
     try {
       if (filter.allow !== undefined || filter.deny !== undefined) {
         effect = gate.tools.restrict(filter)
-        if (typeof effect !== 'function') throw Error('restrict did not return a disposable handle; cannot guarantee the filtered replacement')
+        if (typeof effect !== 'function') throw Error('restrict 未返回可撤销句柄，无法保证过滤替换')
       }
-    } catch (err) { warn('Filter did not take effect: ' + (err?.message ?? err)); return false }
+    } catch (err) { warn('过滤未生效: ' + (err?.message ?? err)); return false }
     if (!live(gate)) { dispose(effect); return false }
     const old = gate.disposer
     gate.disposer = effect
@@ -118,19 +118,19 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
     dropMeta(gate)
     const existing = view.visible.get(config.mcpLoadToolName)
     if (view.knownNames?.has(config.mcpLoadToolName) && !ownedDefinitions.has(existing)) {
-      warn('Duplicate tool name ' + config.mcpLoadToolName + ' found; keeping the original tool and disabling lazy loading for that scope')
+      warn('发现同名 ' + config.mcpLoadToolName + '，保留原工具并停用该作用域的懒加载')
       return false
     }
     if (typeof gate.tools.register !== 'function') return false
     try {
       const definition = defineTool({
         name: config.mcpLoadToolName,
-        description: 'Search and load MCP tools on demand. Use query to search names or descriptions (an empty query lists the catalog), offset/limit to page, then names to load exact tool names. Only a bounded catalog is returned; successfully loaded tools appear in subsequent requests. User and parent-scope limits are respected; failures explain why.',
+        description: '搜索和按需加载 MCP 工具。先用 query 搜索名称或描述（空查询浏览目录），用 offset/limit 分页，再用 names 加载精确工具名。只返回有界目录；成功加载的工具出现在后续请求中。遵守用户及父作用域限制；加载失败会说明原因。',
         parameters: {
-          query: { type: 'string', description: 'Optional: keyword in the tool name, server name or description; up to 200 characters' },
-          offset: { type: 'integer', description: 'Optional: index of the first match to return, default 0' },
-          limit: { type: 'integer', description: 'Optional: 1–20 entries per page, default 10' },
-          names: { type: 'array', items: { type: 'string' }, description: 'Optional: exact tool names to load, at most 20 per call; omit to search only' },
+          query: { type: 'string', description: '可选：工具名、服务器名或描述的关键词；最长 200 字符' },
+          offset: { type: 'integer', description: '可选：从第几个匹配结果开始，默认 0' },
+          limit: { type: 'integer', description: '可选：每页 1–20 条，默认 10' },
+          names: { type: 'array', items: { type: 'string' }, description: '可选：要加载的精确工具名，每次最多 20 个；省略则只搜索' },
         },
         output: TEXT_OUTPUT,
         isConcurrencySafe: () => false,
@@ -139,7 +139,7 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
       gate.definition = definition
       ownedDefinitions.add(definition)
       const effect = gate.tools.register(definition)
-      if (typeof effect !== 'function') throw Error('register did not return a disposable handle')
+      if (typeof effect !== 'function') throw Error('register 未返回可撤销句柄')
       if (!live(gate)) { dispose(effect); return false }
       gate.metaDisposer = effect
       return getView(gate.tools, gate.agent)?.visible.get(config.mcpLoadToolName) === definition
@@ -147,7 +147,7 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
       gate.definition = undefined
       // [audit-fix A1] agent fiber 已销毁时 register 会抛 INACTIVE_EFFECT；该 gate 永远不会再有效。
       // 旧实现只告警，stale gate 留在 gates 里，每次 tools/change 再打一行并继续钉住 agent→session→session.log。
-      if (!warnedRegister) { warnedRegister = true; warn('Tool registration failed; MCP keeps its original visibility: ' + (err?.message ?? err)) }
+      if (!warnedRegister) { warnedRegister = true; warn('发现工具注册失败，MCP 保持原可见性: ' + (err?.message ?? err)) }
       if (String(err?.code ?? '') === 'INACTIVE_EFFECT' || /inactive context/i.test(String(err?.message ?? ''))) destroy(gate)
       return false
     }
@@ -163,7 +163,7 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
       const catalog = new Map()
       if (config.mcpLazy && (!view || typeof defineTool !== 'function') && !warnedCompatibility) {
         warnedCompatibility = true
-        warn('No reliable tools.view or defineTool; disabling lazy loading and keeping the explicit static restriction')
+        warn('缺少可靠 tools.view 或 defineTool，停用懒加载并保留显式静态限制')
       }
       if (config.mcpLazy && typeof defineTool === 'function' && view) {
         // Read global definitions for metadata only: a hidden name stays known.
@@ -197,7 +197,7 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
 
   function execute(args, exec) {
     const gate = gates.get(exec?.agent?.id)
-    if (!gate || gate.agent !== exec.agent || !live(gate)) return 'MCP gate state not found for this session; load did not take effect'
+    if (!gate || gate.agent !== exec.agent || !live(gate)) return '未找到本会话的 MCP 门控状态，加载未生效'
     refresh(gate)
     const input = Array.isArray(args?.names) ? args.names : []
     const names = [...new Set(input.slice(0, MAX_LOAD).filter(name => typeof name === 'string'))]
@@ -205,8 +205,8 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
     const proposed = new Set(before)
     const failed = [], loaded = []
     for (const name of names) {
-      if (!gate.catalog.has(name)) failed.push({ name: label(name), reason: 'unknown or disconnected' })
-      else if (!allowed(name)) failed.push({ name: label(name), reason: 'user allow/deny restriction' })
+      if (!gate.catalog.has(name)) failed.push({ name: label(name), reason: '未知或已断开' })
+      else if (!allowed(name)) failed.push({ name: label(name), reason: '用户 allow/deny 限制' })
       else proposed.add(name)
     }
     const attempted = names.filter(name => gate.catalog.has(name) && allowed(name))
@@ -216,7 +216,7 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
     for (const name of attempted) {
       if (applied && visible?.has(name)) loaded.push(name)
       else {
-        failed.push({ name: label(name), reason: applied ? 'still restricted by another scope; not callable yet' : 'load filter did not take effect; try again' })
+        failed.push({ name: label(name), reason: applied ? '仍受其他作用域限制，尚不可调用' : '加载过滤未生效，请重试' })
         if (!before.has(name)) rollback.delete(name)
       }
     }
@@ -232,7 +232,7 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
       name: label(name), description: entry.description.replace(/\s+/g, ' ').slice(0, 120),
       state: finalView?.visible.has(name) ? 'available' : 'unloaded_or_restricted',
     }))
-    return 'Loaded: ' + (loaded.map(label).join(', ') || '(none)') + '\n' + JSON.stringify({
+    return '已放行: ' + (loaded.map(label).join(', ') || '(无)') + '\n' + JSON.stringify({
       failed, ignoredNames: Math.max(0, input.length - MAX_LOAD),
       total: [...gate.catalog.keys()].filter(allowed).length, matched: matches.length, offset, limit,
       nextOffset: offset + items.length < matches.length && items.length ? offset + items.length : null,
@@ -254,9 +254,9 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
       if (typeof agent.ctx.effect === 'function') gate.lifeEffect = agent.ctx.effect(() => () => destroy(gate))
     } catch (err) {
       if (String(err?.code ?? '') === 'INACTIVE_EFFECT' || /inactive context/i.test(String(err?.message ?? ''))) { destroy(gate); return }
-      warn('Lifecycle hook was not established: ' + (err?.message ?? err))
+      warn('生命周期挂钩未建立: ' + (err?.message ?? err))
     }
-    try { refresh(gate) } catch (err) { warn('Initialization failed: ' + (err?.message ?? err)) }
+    try { refresh(gate) } catch (err) { warn('初始化失败: ' + (err?.message ?? err)) }
   }
   // Refresh on change stays synchronous on purpose: register/restrict/dispose emit tools/change
   // synchronously, and refresh()'s own refreshing guard is what stops that ripple from recursing.
@@ -265,7 +265,7 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
   const onChange = () => {
     if (closed) return
     for (const gate of [...gates.values()]) {
-      try { refresh(gate) } catch (err) { warn('Refresh failed: ' + (err?.message ?? err)) }
+      try { refresh(gate) } catch (err) { warn('刷新失败: ' + (err?.message ?? err)) }
     }
   }
   const onDisposed = payload => {

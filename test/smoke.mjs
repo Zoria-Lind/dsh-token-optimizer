@@ -119,7 +119,7 @@ console.log('== text2img 完整流程(askOnSkip=false 自动路径,mock 渲染+�
   check('长自然语言文本触发 text2img', /text2img/.test(txt(dLong.messages[0].content)))
   check('text2img 内容包含摘要', /\[摘要\]/.test(txt(dLong.messages[0].content)))
   check('text2img 替换后更短', txt(dLong.messages[0].content).length < longText.length)
-  check('text2img 摘要标注含核对堵漏', /read the original file before citing/.test(txt(dLong.messages[0].content)))
+  check('text2img 摘要标注含核对堵漏', /先 read 原文文件核对/.test(txt(dLong.messages[0].content)))
   check('text2img.messages=1', stats.snapshot().counters['text2img.messages'] === 1)
   check('text2img.savedChars>0', stats.snapshot().counters['text2img.savedChars'] > 0)
   // JSON 不触发(内容类型判断)
@@ -241,22 +241,22 @@ console.log('== text2img v2.1 达阈值询问(askOnSkip=true 主路径) ==')
       askGotAgent = !!req?.agent
       firstLabel = req.questions[0].options[0].label
       questionText = req.questions[0].question
-      return { answers: [{ id: 'text2img_path', selected: ['Summarize as image (recommended)'] }] }
+      return { answers: [{ id: 'text2img_path', selected: ['转图摘要(推荐)'] }] }
     })
     const stats = createStats()
     createText2imgModule(ctx, { ...base, askOnSkip: true }, stats, mkDeps())
     await markRunning(ctx)
     const d = await ctx.emit('agent/pre-step', { signal: {} }, enterWith(nlText))
     check('v2.1 自然语言达阈值先询问', askCount === 1 && askGotAgent)
-    check('v2.1 自然语言推荐项转图在首位', /Summarize as image/.test(firstLabel))
-    check('v2.1 弹窗含经济账估算', /token/.test(questionText) && /page\(s\)/.test(questionText) && /digest ≤/.test(questionText))
+    check('v2.1 自然语言推荐项转图在首位', /转图摘要/.test(firstLabel))
+    check('v2.1 弹窗含经济账估算', /token/.test(questionText) && /页图片/.test(questionText) && /摘要 ≤/.test(questionText))
     check('v2.1 选转图 → 摘要替换', /text2img/.test(txt(d.messages[0].content)))
     check('v2.1 asked 计数', stats.snapshot().counters['text2img.asked'] === 1)
   }
   // 2) 自然语言选"直接阅读原文" → 原文保留
   {
     let askCount = 0
-    const ctx = mkCtxWithAsk(async () => { askCount += 1; return { answers: [{ id: 'text2img_path', selected: ['Read the original text'] }] } })
+    const ctx = mkCtxWithAsk(async () => { askCount += 1; return { answers: [{ id: 'text2img_path', selected: ['直接阅读原文'] }] } })
     const stats = createStats()
     createText2imgModule(ctx, { ...base, askOnSkip: true }, stats, mkDeps())
     await markRunning(ctx)
@@ -269,13 +269,13 @@ console.log('== text2img v2.1 达阈值询问(askOnSkip=true 主路径) ==')
     let firstLabel = ''
     const ctx = mkCtxWithAsk(async (req) => {
       firstLabel = req.questions[0].options[0].label
-      return { answers: [{ id: 'text2img_path', selected: ['Summarize as image'] }] }
+      return { answers: [{ id: 'text2img_path', selected: ['转图摘要'] }] }
     })
     const stats = createStats()
     createText2imgModule(ctx, { ...base, askOnSkip: true }, stats, mkDeps())
     await markRunning(ctx)
     const d = await ctx.emit('agent/pre-step', { signal: {} }, enterWith(structural))
-    check('v2.1 结构性强推荐项读原文在首位', /Read the original text/.test(firstLabel))
+    check('v2.1 结构性强推荐项读原文在首位', /直接阅读原文/.test(firstLabel))
     check('v2.1 结构性强选转图 → 转换', /text2img/.test(txt(d.messages[0].content)))
     check('v2.1 forced 计数', stats.snapshot().counters['text2img.forced'] === 1)
   }
@@ -335,7 +335,7 @@ console.log('== text2img v2.1 达阈值询问(askOnSkip=true 主路径) ==')
   // 9) 同一文本再次出现 → 指纹去重复用上次选择,不再问
   {
     let askCount = 0
-    const ctx = mkCtxWithAsk(async () => { askCount += 1; return { answers: [{ id: 'text2img_path', selected: ['Summarize as image (recommended)'] }] } })
+    const ctx = mkCtxWithAsk(async () => { askCount += 1; return { answers: [{ id: 'text2img_path', selected: ['转图摘要(推荐)'] }] } })
     createText2imgModule(ctx, { ...base, askOnSkip: true }, createStats(), mkDeps())
     await markRunning(ctx)
     const d1 = await ctx.emit('agent/pre-step', { signal: {} }, enterWith(nlText))
@@ -346,7 +346,7 @@ console.log('== text2img v2.1 达阈值询问(askOnSkip=true 主路径) ==')
   // 10) maxAsksPerSession 弹窗配额:首次询问,后续不同文本按内容类型默认静默执行
   {
     let askCount = 0
-    const ctx = mkCtxWithAsk(async () => { askCount += 1; return { answers: [{ id: 'text2img_path', selected: ['Read the original text'] }] } })
+    const ctx = mkCtxWithAsk(async () => { askCount += 1; return { answers: [{ id: 'text2img_path', selected: ['直接阅读原文'] }] } })
     createText2imgModule(ctx, { ...base, askOnSkip: true, maxAsksPerSession: 1 }, createStats(), mkDeps())
     await markRunning(ctx)
     const d1 = await ctx.emit('agent/pre-step', { signal: {} }, enterWith(nlText))
@@ -358,7 +358,7 @@ console.log('== text2img v2.1 达阈值询问(askOnSkip=true 主路径) ==')
   //     短指令 + 2864 字符 runtime-context 快照 → 弹窗指向快照)
   {
     let askCount = 0
-    const ctx = mkCtxWithAsk(async () => { askCount += 1; return { answers: [{ id: 'text2img_path', selected: ['Summarize as image (recommended)'] }] } })
+    const ctx = mkCtxWithAsk(async () => { askCount += 1; return { answers: [{ id: 'text2img_path', selected: ['转图摘要(推荐)'] }] } })
     createText2imgModule(ctx, { ...base, askOnSkip: true }, createStats(), mkDeps())
     await markRunning(ctx)
     const runtime = {
@@ -395,8 +395,8 @@ console.log('== text2img v2.1 摘要磁盘缓存(跨会话 0 API) ==')
     check('v2.1 缓存首次转换渲染 1 次', renderCalls === 1)
     check('v2.1 缓存二次命中不重渲染', renderCalls === 1 && /text2img/.test(txt(d2.messages[0].content)))
     check('v2.1 缓存命中计数', stats.snapshot().counters['text2img.cacheHits'] === 1)
-    check('v2.1 缓存命中标记', /digest cached/.test(txt(d2.messages[0].content)))
-    check('v2.1 首次转换标记无缓存字样', !/digest cached/.test(txt(d1.messages[0].content)))
+    check('v2.1 缓存命中标记', /摘要命中磁盘缓存/.test(txt(d2.messages[0].content)))
+    check('v2.1 首次转换标记无缓存字样', !/摘要命中磁盘缓存/.test(txt(d1.messages[0].content)))
   }
   // 2) 跨"会话"(新模块实例,同一 cacheDir)→ 命中缓存,0 渲染 0 摘要
   {
@@ -437,7 +437,7 @@ console.log('== text2img v2.1 摘要磁盘缓存(跨会话 0 API) ==')
     const d1 = await ctx.emit('agent/pre-step', { signal: {} }, enterWith(textDup))
     const d2 = await ctx.emit('agent/pre-step', { signal: {} }, enterWith(textDup))
     const files = readdirSync(origDir)
-    check('v2.1 缓存命中复用首次原文路径', files.length === 1 && txt(d2.messages[0].content).includes(files[0]) && /original:/.test(txt(d1.messages[0].content)))
+    check('v2.1 缓存命中复用首次原文路径', files.length === 1 && txt(d2.messages[0].content).includes(files[0]) && /原始全文/.test(txt(d1.messages[0].content)))
   }
   // 5) 提示词变更 → 缓存作废(坏摘要被缓存复用会把事故永久化:知乎长文事故)
   {
@@ -495,7 +495,7 @@ console.log('== outputLadder ==')
   // 1) 错误结果 → 摘要
   const errText = 'Error: boom\n' + 'stack-line-padding-'.repeat(30)
   const dErr = await ctx.emit('tools/post-execute', { name: 'pwsh' }, mk(errText, true), async () => ({ kind: 'accept' }))
-  check('outputLadder 错误摘要标记', /error output summarized/.test(txt(dErr.content)))
+  check('outputLadder 错误摘要标记', /错误输出已摘要/.test(txt(dErr.content)))
   check('outputLadder 错误摘要更短', txt(dErr.content).length < errText.length)
   check('outputLadder ladder.errors>=1', stats.snapshot().counters['ladder.errors'] >= 1)
 
@@ -510,7 +510,7 @@ console.log('== outputLadder ==')
   // 3) CSV → 结构压缩
   const csv = ['id,name', ...Array.from({ length: 2500 }, (_, i) => `${i},row-${i}`)].join('\n')
   const dCsv = await ctx.emit('tools/post-execute', { name: 'grep' }, mk(csv), async () => ({ kind: 'accept' }))
-  check('outputLadder CSV 省略标记', /lines omitted/.test(txt(dCsv.content)))
+  check('outputLadder CSV 省略标记', /行已省略/.test(txt(dCsv.content)))
   check('outputLadder CSV 表头保留', /id,name/.test(txt(dCsv.content)))
 
   // 4) pwsh 多行输出(无逗号表头,不应被当 CSV)→ shell 采样
@@ -518,7 +518,7 @@ console.log('== outputLadder ==')
   for (let i = 1; i <= 500; i++) shellLines.push(`line-${i}: some content padding padding padding`)
   const shellText = shellLines.join('\n')
   const dShell = await ctx.emit('tools/post-execute', { name: 'pwsh' }, mk(shellText), async () => ({ kind: 'accept' }))
-  check('outputLadder shell 采样标记', /evenly sampled/.test(txt(dShell.content)))
+  check('outputLadder shell 采样标记', /已采样展示头/.test(txt(dShell.content)))
   check('outputLadder shell 保留行号', /1\tline-1/.test(txt(dShell.content)))
   check('outputLadder shell 分支标记', /outputLadder\.shell/.test(txt(dShell.content)))
 
@@ -705,9 +705,9 @@ console.log('== monitor usage 聚合与命中率 ==')
   } finally {
     console.log = origLog
   }
-  check('monitor 报告含命中率 90.0%', /Cache hit rate: 90\.0%/.test(report))
-  check('monitor 报告含用量行', /1 requests/.test(report))
-  check('monitor 报告含推理行', /Reasoning tokens: 10/.test(report))
+  check('monitor 报告含命中率 90.0%', /缓存命中率: 90\.0%/.test(report))
+  check('monitor 报告含用量行', /请求 1 次/.test(report))
+  check('monitor 报告含推理行', /推理 token: 10/.test(report))
   const c = stats.snapshot().counters
   check('monitor usage 增量聚合', c['monitor.inputTokens'] === 100 && c['monitor.cacheReadTokens'] === 900 && c['monitor.usageEvents'] === 1)
 }
@@ -989,12 +989,12 @@ console.log('== T5 /token-status ==')
   const agent = { id: 'a1', session: { id: 'sess-1', events: [{ type: 'request/context', data: { contextWindow: 1000000 } }] } }
   const out = registered[0].handler({ agent })
   check('T5:success 且含压力比/窗口来源/分层计数/费用口径', out.kind === 'success'
-    && /Pressure ratio 30\.0%/.test(out.text)
-    && /window source: request\/context declaration/.test(out.text)
-    && /Layered model digest: attempts 0 \/ success 1/.test(out.text)
-    && /API cost/.test(out.text))
+    && /压力比 30\.0%/.test(out.text)
+    && /窗口来源:request\/context 声明/.test(out.text)
+    && /分层模型摘要：尝试 0 \/ 成功 1/.test(out.text)
+    && /API 费用/.test(out.text))
   const outNoSession = registered[0].handler({})
-  check('T5:无会话 → 压力比不可用但仍 success(不空话)', outNoSession.kind === 'success' && /n\/a/.test(outNoSession.text))
+  check('T5:无会话 → 压力比不可用但仍 success(不空话)', outNoSession.kind === 'success' && /不可用/.test(outNoSession.text))
 }
 
 console.log('== T7 outputLadder/fileDiff 基线重建回归 ==')

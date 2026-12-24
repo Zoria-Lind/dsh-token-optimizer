@@ -253,10 +253,10 @@ export function resolveCompressionConfig(config = {}) {
   const layeredCompact = resolveSection(config.layeredCompact, DEFAULT_CONFIG.layeredCompact)
   const { lowRatio: low, midRatio: mid, highRatio: high } = layeredCompact
   if (!(0 < low && low <= mid && mid < high && high < 1)) {
-    throw new Error('Compaction thresholds must satisfy 0 < watcher line ≤ cleanup line < digest line < 100%')
+    throw new Error('压缩阈值必须满足 0 < 观测线 ≤ 清理线 < 摘要线 < 100%')
   }
   if (!(0 < compactionDriver.pressureRatio && compactionDriver.pressureRatio < 1)) {
-    throw new Error('The legacy-driver threshold must be greater than 0% and less than 100%')
+    throw new Error('旧驱动阈值必须大于 0% 且小于 100%')
   }
   for (const [name, section, timeout, limit, window] of [
     ['compactionDriver', compactionDriver, 'timeoutMs', 'maxCompactionsPerSession', 'contextWindow'],
@@ -271,9 +271,9 @@ export function resolveCompressionConfig(config = {}) {
 
 export function resolveArchiveConfig(config = {}) {
   const value = resolveSection(unwrapConfig(config)?.archive, DEFAULT_CONFIG.archive)
-  if (value.enabled && (!value.directory.trim() || !isAbsolute(value.directory))) throw new Error('An absolute directory path is required when archiving is enabled')
-  if (value.previousDirectories.some(dir => !isAbsolute(dir))) throw new Error('Previous archive directories must be absolute paths')
-  if (!Number.isSafeInteger(value.retryGeneration) || value.retryGeneration < 0) throw new Error('The archive retry counter must be a non-negative integer')
+  if (value.enabled && (!value.directory.trim() || !isAbsolute(value.directory))) throw new Error('归档启用时必须指定绝对目录路径')
+  if (value.previousDirectories.some(dir => !isAbsolute(dir))) throw new Error('历史归档目录必须是绝对路径')
+  if (!Number.isSafeInteger(value.retryGeneration) || value.retryGeneration < 0) throw new Error('归档重试计数必须为非负整数')
   return Object.freeze({ ...value, previousDirectories: Object.freeze([...value.previousDirectories]) })
 }
 

@@ -16,10 +16,10 @@ const textOf = record => {
   return JSON.stringify(record.frame ?? record.data ?? message ?? '')
 }
 const roleOf = r => r.kind === 'input' ? 'user-original' : r.eventType ?? r.kind
-const abort = signal => { if (signal?.aborted) throw signal.reason ?? new Error('Archive wait cancelled') }
+const abort = signal => { if (signal?.aborted) throw signal.reason ?? new Error('归档等待已取消') }
 const waitTick = signal => new Promise((done, reject) => {
   const finish = () => { clearTimeout(timer); signal?.removeEventListener('abort', stop); done() }
-  const stop = () => { clearTimeout(timer); signal?.removeEventListener('abort', stop); reject(signal.reason ?? new Error('Archive wait cancelled')) }
+  const stop = () => { clearTimeout(timer); signal?.removeEventListener('abort', stop); reject(signal.reason ?? new Error('归档等待已取消')) }
   const timer = setTimeout(finish, 100)
   signal?.addEventListener('abort', stop, { once: true })
   if (signal?.aborted) stop()
@@ -43,7 +43,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
     if (!s) {
       s = { sid: session.id, session, orphan: false, scan: 0, pending: new Map(), seen: new Set(), index: [], roots: new Set(),
         initialized: new Set(), serial: Promise.resolve(), error: null, failedKey: null, retry: 0,
-        durable: -1, file: null, bytes: 0, tools: new Set(), coverage: 'Stream fragments from before enabling cannot be backfilled; history is only backfilled from events the host still keeps.' }
+        durable: -1, file: null, bytes: 0, tools: new Set(), coverage: '启用前的流片段无法补录；历史消息仅按宿主仍保存的事件回填。' }
       states.set(session.id, s)
     }
     s.session = session
@@ -60,7 +60,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
     add(s, { kind: 'input', key: 'input:' + hash(JSON.stringify(message)), message, origin, ...(seq === undefined ? {} : { seq }) })
   }
   function collect(s) {
-    if (typeof s.session.snapshotEvents !== 'function') throw new Error('Host lacks snapshotEvents; archiving cannot release the request')
+    if (typeof s.session.snapshotEvents !== 'function') throw new Error('宿主缺少 snapshotEvents；归档不能放行')
     for (const e of s.session.snapshotEvents(s.scan)) {
       if (e.type === 'agent/inbox/spliced') for (const m of e.data.inserted ?? []) input(s, m, 'inbox', e.seq)
       if (e.type === 'user/message' || e.type === 'assistant/message' || e.type === 'assistant/attempt') {
@@ -94,7 +94,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
             if (Number.isSafeInteger(owner) && owner > 0 && owner !== process.pid) {
               try { process.kill(owner, 0) } catch (e) { if (e.code === 'ESRCH') active = false }
             } else if (file === s.file) active = false
-            if (active) throw Object.assign(new Error('Archive tail line is incomplete; refusing to rewrite a segment that may still be in use'), { code: 'EBUSY' })
+            if (active) throw Object.assign(new Error('归档尾行未完成，不能改写可能仍在使用的段'), { code: 'EBUSY' })
             let position = size, end = 0
             while (position > 0) {
               const count = Math.min(65536, position); position -= count
@@ -112,7 +112,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
       try {
         for await (const line of lines) {
           const bytes = Buffer.byteLength(line) + 1, record = JSON.parse(line)
-          if (record.v !== 1 || record.sessionId !== (s.sid ?? s.session.id) || typeof record.key !== 'string') throw new Error('Archive record format or session mismatch')
+          if (record.v !== 1 || record.sessionId !== (s.sid ?? s.session.id) || typeof record.key !== 'string') throw new Error('归档记录格式或会话不匹配')
           loaded.push(metadata(record, file, offset, bytes)); offset += bytes
         }
       } finally { lines.close() }
@@ -145,7 +145,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
         let written = 0
         while (written < buffer.length) {
           const result = await handle.write(buffer, written, buffer.length - written, position + written)
-          if (result.bytesWritten <= 0) throw new Error('Archive write made no progress')
+          if (result.bytesWritten <= 0) throw new Error('归档写入未前进')
           written += result.bytesWritten
         }
         position += buffer.length
@@ -153,7 +153,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
       await handle.sync()
     } catch (error) {
       try { if (start !== undefined) { await handle.truncate(start); await handle.sync() } }
-      catch (rollbackError) { s.initialized.delete(root); throw new AggregateError([error, rollbackError], 'Archive write and rollback both failed; staying paused') }
+      catch (rollbackError) { s.initialized.delete(root); throw new AggregateError([error, rollbackError], '归档写盘与回滚均失败；保持暂停') }
       throw error
     } finally {
       try { await handle.close() } catch (error) { s.initialized.delete(root); throw error }
@@ -175,7 +175,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
       try { if (s.session) collect(s); await commit(s, cfg) }
       catch (err) {
         s.error = err; s.failedKey = key
-        console.warn('[dsh-token-optimizer] Raw archive failed; see /token-status, retry, change the directory, or explicitly disable archiving. Error code: ' + (err.code ?? err.name))
+        console.warn('[dsh-token-optimizer] 原文归档失败，请查看 /token-status，重试、修改目录或明确关闭归档。错误代码：' + (err.code ?? err.name))
         throw err
       }
     })
@@ -186,13 +186,13 @@ export function createArchiveModule(ctx, config, deps = {}) {
     const s = state(session)
     while (true) {
       abort(signal)
-      if (closed) throw new Error('Archive plugin has been unloaded; resubmit the pending request')
+      if (closed) throw new Error('归档插件已卸载，请重新提交待处理请求')
       const cfg = read()
       if (!cfg.enabled) return
       try {
         await once(s, cfg)
         abort(signal)
-        // 路径或开关在等待期间改变时，in新设置再确认一次。
+        // 路径或开关在等待期间改变时，按新设置再确认一次。
         if (!read().enabled || (!s.pending.size && keyOf(s, cfg) === keyOf(s, read()))) return
       } catch (err) {
         if (!wait || signal?.aborted || closed) throw err
@@ -229,12 +229,12 @@ export function createArchiveModule(ctx, config, deps = {}) {
     const s = state(agent.session)
     for (const message of messages) {
       input(s, message, 'pre-step')
-      // [audit-fix A4] 等待表in message.id 对齐清理；对齐失败时必须仍有硬上限，否则深拷贝消息无界堆积
+      // [audit-fix A4] 等待表按 message.id 对齐清理；对齐失败时必须仍有硬上限，否则深拷贝消息无界堆积
       // [audit-fix A11] 回滚集合跟随本批次生命周期，不做固定条数截断：
       // 旧实现 MAX_WAITING=32 时第 33 条会把第 1 条挤出等待表，restore() 只能放回 32 条。
       if (entry.waiting.size >= MAX_WAITING_WARN && !waitingWarned) {
         waitingWarned = true
-        console.warn('[dsh-token-optimizer] messages awaiting rollback in the archive exceeded ' + MAX_WAITING_WARN + '; all are kept so raw text is not lost. If this keeps growing, see /token-status')
+        console.warn('[dsh-token-optimizer] 归档等待回滚的消息数超过 ' + MAX_WAITING_WARN + '，保留全部以免丢失原文；如持续增长请查看 /token-status')
       }
       entry.waiting.set(message.id, copy(message))
     }
@@ -264,7 +264,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
   function request(options, next) {
     // 关闭归档时不访问宿主会话服务，也不干扰正常请求。
     if (!read().enabled || options.sessionId === undefined) return next()
-    if (!sessionStore?.get) throw new Error('Archive session service is not ready; model request not released')
+    if (!sessionStore?.get) throw new Error('归档会话服务尚未就绪，未放行模型请求')
     const session = sessionStore.get(options.sessionId)
     if (!session) return next()
     return (async function* () {
@@ -283,7 +283,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
       let offset = 0
       while (offset < buffer.length) {
         const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, meta.offset + offset)
-        if (!bytesRead) throw new Error('Archive record is incomplete; truncated original text not returned')
+        if (!bytesRead) throw new Error('归档记录不完整；未返回截断原文')
         offset += bytesRead
       }
       return JSON.parse(buffer.toString('utf8'))
@@ -298,8 +298,8 @@ export function createArchiveModule(ctx, config, deps = {}) {
     if (args.action === 'status') return status(session)
     if (args.action === 'read') {
       const meta = s.index.find(m => m.key === args.key)
-      if (!meta) throw new Error('Key not found in this session; search first to get a key')
-      if (meta.bytes > 16 * 1024 * 1024) throw new Error('Record exceeds 16MiB; read it from the local archive JSONL ' + meta.file)
+      if (!meta) throw new Error('当前会话未找到此 key；先搜索获取 key')
+      if (meta.bytes > 16 * 1024 * 1024) throw new Error('单条记录超过16MiB，请在本地归档 JSONL 中读取：' + meta.file)
       const record = await readRecord(meta)
       const value = textOf(record), chars = Array.from(value)
       const offset = Math.max(0, Math.floor(Number(args.offset) || 0)), limit = Math.min(4000, Math.max(1, Math.floor(Number(args.limit) || 2000)))
@@ -322,17 +322,17 @@ export function createArchiveModule(ctx, config, deps = {}) {
       if (found >= 0) records.push({ key: meta.key, seq: meta.seq, role: meta.role, time: meta.time,
         excerpt: text.slice(Math.max(0, found - 40), Math.max(0, found - 40) + 180) })
     }
-    return { scope: 'Current session; by default searches raw input / accepted input / final model output; role=assistant-stream searches stream fragments', records,
+    return { scope: '当前会话；默认搜索原始输入/接纳输入/最终模型输出，role可选 assistant-stream 查流片段', records,
       nextOffset: cursor < s.index.length ? cursor : null, oversizedRecordsNotSearched: omitted, coverage: s.coverage }
 
   }
   function status(session) {
     const cfg = read(), s = session ? states.get(session.id) : null
     return { enabled: cfg.enabled, directory: cfg.directory, previousDirectories: cfg.previousDirectories,
-      state: !cfg.enabled ? 'Off (previously unwritten content is still held in this process memory)' : s?.error ? 'Write failed, related requests paused; recover by retrying / changing the path / disabling' : s?.pending.size ? 'Waiting for disk confirmation' : s?.durable >= 0 ? 'Confirmed on disk' : 'Waiting for session check',
+      state: !cfg.enabled ? '关闭（此前未写成功的内容仍保留在本进程内存）' : s?.error ? '写盘失败，相关请求暂停；重试/改路径/关闭后恢复' : s?.pending.size ? '等待落盘确认' : s?.durable >= 0 ? '已确认写盘' : '等待会话检查',
       durableEventSeq: s?.durable ?? -1, pending: s?.pending.size ?? 0, records: s?.index.length ?? 0,
-      error: s?.error ? { code: s.error.code ?? s.error.name, message: 'Archive incomplete; will not be released as saved' } : null,
-      lookupAvailable: !!s?.tools.size, coverage: s?.coverage ?? 'Events the host still keeps are backfilled when enabled; stream fragments from while it was off cannot be backfilled.' }
+      error: s?.error ? { code: s.error.code ?? s.error.name, message: '归档未完成；不会作为已保存放行' } : null,
+      lookupAvailable: !!s?.tools.size, coverage: s?.coverage ?? '开启时回填宿主仍保存的事件；关闭期间流片段不可补录。' }
   }
   function mount(agent) {
     if (!agent?.session || closed) return
@@ -345,7 +345,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
     try {
       const tool = defineTool({
         name: 'conversation_archive',
-        description: 'Look up raw user input and model output from before compaction in this conversation. search does a bounded full-text search (lists when query is omitted); if nextOffset is returned, continue to the next page; read pages through a record by key, offset/limit in Unicode characters; status shows the archive. Search first, then read on demand; do not inject the whole pool.',
+        description: '查找当前对话压缩前的用户原文与模型输出。search 有界全文搜索（query省略时列出），有nextOffset须继续下一页；read 按 key 分页读取，offset/limit 按 Unicode 字符；status 查看归档。先查找再按需读，勿整池注入。',
         parameters: { action: { type: 'string', enum: ['search', 'read', 'status'] }, query: { type: 'string' },
           key: { type: 'string' }, role: { type: 'string' }, offset: { type: 'integer' }, limit: { type: 'integer' } },
         output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
@@ -354,7 +354,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
       })
       entry.dispose = agent.ctx.tools.register(tool)
       state(agent.session).tools.add(agent.id)
-    } catch (err) { console.warn('[dsh-token-optimizer] Failed to register the archive lookup tool: ' + (err.code ?? err.name)) }
+    } catch (err) { console.warn('[dsh-token-optimizer] 归档回查工具注册失败：' + (err.code ?? err.name)) }
   }
   function on(name, fn, options) { ctx.on(name, fn, options); listeners.push([name, fn]) }
   on('agent/pre-step', preStep, { prepend: true })
@@ -386,14 +386,14 @@ export function createArchiveModule(ctx, config, deps = {}) {
     st.seen.clear(); st.index.length = 0; st.roots.clear()
     states.delete(id)
   })
-  // 孤儿提交走同一条 serial 链，in key 去重；失败保留 pending 等下一次归档活动重试。
+  // 孤儿提交走同一条 serial 链，按 key 去重；失败保留 pending 等下一次归档活动重试。
   function flushOrphan(s) {
     const run = s.serial.then(async () => {
       if (!s.pending.size) return
       try { await commit(s, read()) }
       catch (err) {
         s.error = err; s.failedKey = keyOf(s, read())
-        console.warn('[dsh-token-optimizer] raw archive still not on disk after the session closed; pending content kept: ' + (err.code ?? err.name))
+        console.warn('[dsh-token-optimizer] 会话关闭后原文归档仍未落盘，已保留待写内容：' + (err.code ?? err.name))
       }
     })
     s.serial = run.catch(() => {})
@@ -412,13 +412,13 @@ export function createArchiveModule(ctx, config, deps = {}) {
   if (typeof sessionRegistration === 'function') disposers.push(sessionRegistration)
   else if (sessionRegistration?.dispose) disposers.push(() => sessionRegistration.dispose())
   const registration = ctx.inject?.(['commands'], svc => {
-    disposers.push(svc.commands.register({ name: 'token-archive-retry', description: 'Retry raw archiving for this session (does not resend the input)',
+    disposers.push(svc.commands.register({ name: 'token-archive-retry', description: '重试当前会话的原文归档（不重复发送输入）',
       async handler(invocation) {
         const session = invocation?.agent?.session
-        if (!session) return { kind: 'error', text: 'Run this inside a session' }
+        if (!session) return { kind: 'error', text: '请在会话内执行' }
         state(session).retry++
-        try { await ensure(session); return { kind: 'success', text: read().enabled ? 'Archive check passed; waiting inputs can continue.' : 'Archiving is off.' } }
-        catch (e) { return { kind: 'error', text: 'Archive still failing: ' + (e.code ?? e.name) + '; change the directory or explicitly disable archiving.' } }
+        try { await ensure(session); return { kind: 'success', text: read().enabled ? '归档检查通过；等待中的输入可继续。' : '归档已关闭。' } }
+        catch (e) { return { kind: 'error', text: '归档仍失败：' + (e.code ?? e.name) + '；请修改目录或明确关闭。' } }
       },
     }))
   })
@@ -437,7 +437,7 @@ export function createArchiveModule(ctx, config, deps = {}) {
         try {
           if (typeof d === 'function') await d()
           else if (typeof d?.dispose === 'function') await d.dispose()
-        } catch (err) { console.warn('[dsh-token-optimizer] archive disposal failed: ' + (err?.message ?? err)) }
+        } catch (err) { console.warn('[dsh-token-optimizer] archive 卸载项失败: ' + (err?.message ?? err)) }
       }
       await Promise.all([...states.values()].map(s => s.serial))
     },

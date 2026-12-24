@@ -118,7 +118,7 @@ function compressCsv(text, { preserveHeadTail }) {
   const total = body.length
   const head = body.slice(0, preserveHeadTail)
   const tail = body.slice(-preserveHeadTail)
-  const out = [header, `[... ${total - head.length - tail.length} lines omitted, raw data saved to disk ...]`, ...head, ...tail].join('\n')
+  const out = [header, `[... ${total - head.length - tail.length} 行已省略,原始数据已存盘 ...]`, ...head, ...tail].join('\n')
   if (out.length >= text.length) return null
   return out
 }
@@ -127,7 +127,7 @@ function compressCsv(text, { preserveHeadTail }) {
 function summarizeError(text, maxChars) {
   if (text.length <= maxChars) return null
   const head = text.slice(0, maxChars)
-  return `${head}\n\n[... dsh-token-optimizer outputLadder: error output summarized (was ${text.length} chars, first ${maxChars} kept) ...]`
+  return `${head}\n\n[... dsh-token-optimizer outputLadder: 错误输出已摘要(原 ${text.length} 字符,保留前 ${maxChars} 字符) ...]`
 }
 
 // ---- shell 输出采样(自 v1 sample 迁移,只对 shell 类工具,新增落盘可逆) ----
@@ -150,7 +150,7 @@ function sampleShell(text, config) {
   const tailNumbered = numbered(tail, lines.length - tail.length)
 
   return [
-    `[dsh-token-optimizer outputLadder: ${lines.length} lines total, showing first ${config.headLines} + ${sampled.length} evenly sampled + last ${config.tailLines}]`,
+    `[dsh-token-optimizer outputLadder: 共 ${lines.length} 行,已采样展示头 ${config.headLines} 行 + 等距 ${sampled.length} 行 + 尾 ${config.tailLines} 行]`,
     ...headNumbered,
     ...sampled,
     ...tailNumbered,
@@ -214,11 +214,11 @@ export function createOutputLadderModule(ctx, config, stats) {
     let marker
     if (config.saveOriginal) {
       const savedFile = saveOriginal(exec, text)
-      marker = savedFile ? `(raw data: ${savedFile})` : '(raw data not saved to disk)'
+      marker = savedFile ? `(原始数据:${savedFile})` : '(原始数据未落盘)'
     } else {
-      marker = '(saveOriginal off)'
+      marker = '(saveOriginal 关闭)'
     }
-    const final = `${replacement}\n\n[processed by dsh-token-optimizer outputLadder.${branch} ${marker}]`
+    const final = `${replacement}\n\n[已由 dsh-token-optimizer outputLadder.${branch} 处理 ${marker}]`
 
     const savedChars = text.length - final.length
     if (savedChars <= 0) return decision

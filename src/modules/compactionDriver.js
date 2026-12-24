@@ -46,7 +46,7 @@ export async function runSummary({ agent, state, controller, timeoutMs, compacti
   const started = Date.now()
   const abort = new AbortController()
   state.abort = abort
-  const timer = setTimeout(() => abort.abort(new DOMException('Compaction timed out', 'TimeoutError')), timeoutMs)
+  const timer = setTimeout(() => abort.abort(new DOMException('压缩超时', 'TimeoutError')), timeoutMs)
   timer.unref?.()
   const details = () => ({
     startedAt: new Date(started).toISOString(), durationMs: Date.now() - started,
@@ -63,7 +63,7 @@ export async function runSummary({ agent, state, controller, timeoutMs, compacti
       return { ok: false, code: 'noop' }
     }
     if (typeof result !== 'object' || Array.isArray(result)) {
-      throw Object.assign(new Error('compactNow returned no valid result'), { code: 'result' })
+      throw Object.assign(new Error('compactNow 未返回有效结果'), { code: 'result' })
     }
     bumpCompression(stats, agent, prefix + (controller === 'layered' ? '.lossy' : '.completed'))
     recordCompression(stats, agent, controller, 'summary', 'success', { ...details(), modelCall: true })
@@ -173,14 +173,14 @@ export function createCompactionDriverModule(ctx, config, stats) {
   }
   const onDisposed = ({ agent } = {}) => {
     const st = states.get(agent?.id)
-    st?.abort?.abort(new DOMException('Session closed', 'AbortError'))
+    st?.abort?.abort(new DOMException('会话已关闭', 'AbortError'))
     states.delete(agent?.id)
   }
   ctx.on('agent/status', onStatus)
   ctx.on('agent/disposed', onDisposed)
   return () => {
     active = false
-    for (const st of states.values()) st.abort?.abort(new DOMException('Plugin unloaded', 'AbortError'))
+    for (const st of states.values()) st.abort?.abort(new DOMException('插件已卸载', 'AbortError'))
     states.clear()
     services.dispose()
     ctx.off?.('agent/status', onStatus)
