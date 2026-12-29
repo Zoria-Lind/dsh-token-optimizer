@@ -56,6 +56,17 @@ function debugLog(msg) {
 debugLog('module loaded, apply defined: ' + typeof apply)
 
 export function apply(ctx, config = {}) {
+  try {
+    return applyPlugin(ctx, config)
+  } catch (err) {
+    // [A18] 装载期抛错原本只剩崩溃日志里的 "web boot: N entries did not activate"，
+    // 无法区分是哪个插件、抛在哪一步。这里补一行明确诊断后原样抛出，失败语义不变。
+    console.error('[dsh-token-optimizer] apply failed: ' + (err?.stack ?? err))
+    throw err
+  }
+}
+
+function applyPlugin(ctx, config = {}) {
   debugLog('apply() CALLED with config keys: ' + (Object.keys(config ?? {}).join(',') || '(empty)'))
   const resolved = resolveConfig(config)
   const stats = createStats()

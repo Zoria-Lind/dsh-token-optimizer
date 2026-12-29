@@ -22,3 +22,5 @@ jobs:
       run: node test/smoke.mjs
     - name: modules
       run: node --test test/modules.test.js
+    - name: apply diagnostics
+      run: node --test test/apply-diagnostics.mjs
