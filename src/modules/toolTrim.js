@@ -272,17 +272,19 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
     const gate = gates.get(payload?.agent?.id)
     if (gate && gate.agent === payload.agent) destroy(gate)
   }
-  ctx.on('agent/created', onCreated)
-  ctx.on('tools/change', onChange)
-  ctx.on('agent/disposed', onDisposed)
+  const listeners = [
+    ctx.on('agent/created', onCreated),
+    ctx.on('tools/change', onChange),
+    ctx.on('agent/disposed', onDisposed),
+  ]
   const cleanup = () => {
     if (closed) return
     closed = true
-    ctx.off('agent/created', onCreated)
-    ctx.off('tools/change', onChange)
-    ctx.off('agent/disposed', onDisposed)
+    for (const stop of listeners) dispose(stop)
     for (const gate of [...gates.values()]) destroy(gate)
   }
+  // 工具和过滤器属于 agent.ctx，可能比插件活得久。插件卸载时也要主动撤销。
+  if (typeof ctx.effect === 'function') ctx.effect(() => cleanup)
   // [audit-fix A1-telemetry] 运行时尺寸，供 index.js 周期性打点（现场证据，不参与逻辑）
   cleanup.sizes = () => ({ gates: gates.size, released: [...gates.values()].reduce((n, g) => n + g.released.size, 0) })
   return cleanup

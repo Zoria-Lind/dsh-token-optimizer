@@ -14,9 +14,14 @@ export function fixture(names, overrides = {}) {
   const handlers = new Map(), globals = new Map(), scopes = new Map()
   for (const name of names) globals.set(name, { name, description: 'description ' + name, parameters: { type: 'object' } })
   const emit = (event, ...args) => [...(handlers.get(event) ?? [])].map(fn => fn(...args))
+  const effects = []
   const ctx = {
-    on(event, fn) { if (!handlers.has(event)) handlers.set(event, new Set()); handlers.get(event).add(fn) },
-    off(event, fn) { handlers.get(event)?.delete(fn) },
+    on(event, fn) {
+      if (!handlers.has(event)) handlers.set(event, new Set())
+      handlers.get(event).add(fn)
+      return () => handlers.get(event).delete(fn)
+    },
+    effect(setup) { const stop = setup(); effects.push(stop); return stop },
   }
   const counts = { register: 0, restrict: 0 }, faults = { register: false, restrict: false }
   const chain = agent => { const out = []; for (let a = agent; a; a = a.parent) out.unshift(scopes.get(a.id)); return out.filter(Boolean) }
@@ -58,6 +63,7 @@ export function fixture(names, overrides = {}) {
   const stop = createToolTrimModule(ctx, { ...resolveConfig({}).toolTrim, enabled: true, ...overrides }, stats, { defineTool: d => d })
   return {
     ctx, globals, scopes, faults, counts, stats, agent, view, stop,
+    unload() { for (const cleanup of effects.splice(0)) cleanup() },
     async emit(event, ...args) { await Promise.all(emit(event, ...args)) },
     start(a) { emit('agent/created', { agent: a }) },
     async create(a) { await Promise.all(emit('agent/created', { agent: a })); await Promise.resolve() },
@@ -185,6 +191,21 @@ export async function runAvailabilityChecks(check) {
     await f.call(parent, { names: ['mcp__srv__a'] }); await f.call(child, { names: ['mcp__srv__a'] })
     check('TO01 child can load after parent admits capability', f.view(child).visible.has('mcp__srv__a'))
     f.stop()
+  }
+  {
+    const f = fixture(['read', 'mcp__srv__a'])
+    const a = f.agent('plugin-fiber'); await f.create(a)
+    const old = f.view(a).visible.get('mcp_load_tools')
+    f.unload()
+    check('TO01 plugin unload removes its helper and filter while agent lives',
+      f.stop.sizes().gates === 0 && !f.view(a).knownNames.has('mcp_load_tools') && f.view(a).visible.has('mcp__srv__a'))
+    const reload = createToolTrimModule(f.ctx, { ...resolveConfig({}).toolTrim, enabled: true }, f.stats, { defineTool: d => d })
+    await f.create(a)
+    check('TO01 reloading on a surviving scope installs a fresh, working helper',
+      f.view(a).visible.get('mcp_load_tools') !== old && !f.view(a).visible.has('mcp__srv__a') &&
+      /已放行: mcp__srv__a/.test(await f.call(a, { names: ['mcp__srv__a'] })))
+    reload()
+    f.unload()
   }
   {
     const f = fixture(['read', 'mcp__srv__a'])
