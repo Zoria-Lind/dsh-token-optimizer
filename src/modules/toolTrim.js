@@ -113,14 +113,8 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
   }
 
   function registerMeta(gate, view) {
-    if (deny.has(config.mcpLoadToolName)) { dropMeta(gate); return false }
     if (gate.metaDisposer && view.visible.get(config.mcpLoadToolName) === gate.definition) return true
     dropMeta(gate)
-    const existing = view.visible.get(config.mcpLoadToolName)
-    if (view.knownNames?.has(config.mcpLoadToolName) && !ownedDefinitions.has(existing)) {
-      warn('发现同名 ' + config.mcpLoadToolName + '，保留原工具并停用该作用域的懒加载')
-      return false
-    }
     if (typeof gate.tools.register !== 'function') return false
     try {
       const definition = defineTool({
@@ -185,12 +179,27 @@ export function createToolTrimModule(ctx, config, stats, deps = {}) {
       gate.catalog = catalog
       for (const name of gate.released) if (!catalog.has(name) || !allowed(name)) gate.released.delete(name)
       const nextReleased = new Set([...(proposed ?? gate.released)].filter(name => catalog.has(name) && allowed(name)))
+      const name = config.mcpLoadToolName
+      const needsLoader = catalog.size && view && !deny.has(name)
+      // 被父作用域掩掉的同名工具仍在 knownNames 里，不能用本地注册覆盖。
+      const conflict = needsLoader && view.knownNames?.has(name) && !ownedDefinitions.has(view.visible.get(name))
       let lazyReady = false
-      if (catalog.size && view) lazyReady = registerMeta(gate, view)
+      if (needsLoader && !conflict) lazyReady = registerMeta(gate, view)
       else dropMeta(gate)
       if (!live(gate)) return false
       const ok = mount(gate, view, nextReleased, lazyReady)
       if (ok) gate.released = nextReleased
+      if (!conflict) gate.warnedConflict = false
+      else if (ok && !gate.warnedConflict) {
+        // 过滤器替换后再读实际可见性，目录还包含被静态/父级限制的工具。
+        const current = getView(gate.tools, gate.agent)
+        if (current) {
+          let count = 0
+          for (const tool of catalog.keys()) if (current.visible.has(tool)) count++
+          warn('发现同名 ' + name + '，保留原工具并停用该作用域的懒加载，目录中当前有 ' + count + ' 个 MCP 工具直接可见')
+          gate.warnedConflict = true
+        }
+      }
       return ok && lazyReady
     } finally { gate.refreshing = false }
   }

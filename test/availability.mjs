@@ -139,6 +139,39 @@ export async function runAvailabilityChecks(check) {
     f.stop()
   }
   {
+    const loader = 'mcp_load_tools'
+    const f = fixture([loader, 'read', 'mcp__a', 'mcp__b', 'mcp__c'], { deny: ['mcp__b'] })
+    const parent = f.agent('parent'), a = f.agent('masked', parent)
+    const unmask = parent.ctx.tools.restrict({ deny: [loader, 'mcp__c'] })
+    const warnings = [], original = console.warn
+    try {
+      console.warn = message => warnings.push(message)
+      await f.create(a)
+      for (let i = 0; i < 10; i++) await f.emit('tools/change')
+      check('TO01 masked foreign helper is not shadowed', !f.view(a).visible.has(loader) && f.counts.register === 0)
+      check('TO01 warn once with actual MCP count after parent and static restrictions',
+        warnings.length === 1 && warnings[0].includes('1 个 MCP 工具直接可见'))
+      unmask()
+      check('TO01 unmask keeps the foreign owner without another warning',
+        f.view(a).visible.get(loader) === f.globals.get(loader) && warnings.length === 1)
+      f.globals.delete(loader)
+      await f.emit('tools/change')
+      check('TO01 removing the conflict restores lazy loading on the next change',
+        !f.view(a).visible.has('mcp__a') && /已放行: mcp__a/.test(await f.call(a, { names: ['mcp__a'] })) &&
+        !f.view(a).visible.has('mcp__b') && !f.view(a).visible.has('mcp__c'))
+      f.globals.clear()
+      await f.emit('tools/change')
+      f.globals.set(loader, { name: loader })
+      f.globals.set('mcp__b', { name: 'mcp__b' })
+      await f.emit('tools/change')
+      check('TO01 a new conflict warns again even when no MCP tools are visible',
+        warnings.length === 2 && warnings[1].includes('0 个 MCP 工具直接可见'))
+    } finally {
+      console.warn = original
+      f.stop()
+    }
+  }
+  {
     const f = fixture(['read', 'mcp__srv__a', 'mcp__srv__b'])
     const a = f.agent('filter'); await f.create(a)
     f.faults.restrict = true
