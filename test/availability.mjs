@@ -14,9 +14,14 @@ export function fixture(names, overrides = {}) {
   const handlers = new Map(), globals = new Map(), scopes = new Map()
   for (const name of names) globals.set(name, { name, description: 'description ' + name, parameters: { type: 'object' } })
   const emit = (event, ...args) => [...(handlers.get(event) ?? [])].map(fn => fn(...args))
+  const effects = []
   const ctx = {
-    on(event, fn) { if (!handlers.has(event)) handlers.set(event, new Set()); handlers.get(event).add(fn) },
-    off(event, fn) { handlers.get(event)?.delete(fn) },
+    on(event, fn) {
+      if (!handlers.has(event)) handlers.set(event, new Set())
+      handlers.get(event).add(fn)
+      return () => handlers.get(event).delete(fn)
+    },
+    effect(setup) { const stop = setup(); effects.push(stop); return stop },
   }
   const counts = { register: 0, restrict: 0 }, faults = { register: false, restrict: false }
   const chain = agent => { const out = []; for (let a = agent; a; a = a.parent) out.unshift(scopes.get(a.id)); return out.filter(Boolean) }
@@ -58,6 +63,7 @@ export function fixture(names, overrides = {}) {
   const stop = createToolTrimModule(ctx, { ...resolveConfig({}).toolTrim, enabled: true, ...overrides }, stats, { defineTool: d => d })
   return {
     ctx, globals, scopes, faults, counts, stats, agent, view, stop,
+    unload() { for (const cleanup of effects.splice(0)) cleanup() },
     async emit(event, ...args) { await Promise.all(emit(event, ...args)) },
     start(a) { emit('agent/created', { agent: a }) },
     async create(a) { await Promise.all(emit('agent/created', { agent: a })); await Promise.resolve() },
@@ -133,6 +139,39 @@ export async function runAvailabilityChecks(check) {
     f.stop()
   }
   {
+    const loader = 'mcp_load_tools'
+    const f = fixture([loader, 'read', 'mcp__a', 'mcp__b', 'mcp__c'], { deny: ['mcp__b'] })
+    const parent = f.agent('parent'), a = f.agent('masked', parent)
+    const unmask = parent.ctx.tools.restrict({ deny: [loader, 'mcp__c'] })
+    const warnings = [], original = console.warn
+    try {
+      console.warn = message => warnings.push(message)
+      await f.create(a)
+      for (let i = 0; i < 10; i++) await f.emit('tools/change')
+      check('TO01 masked foreign helper is not shadowed', !f.view(a).visible.has(loader) && f.counts.register === 0)
+      check('TO01 warn once with actual MCP count after parent and static restrictions',
+        warnings.length === 1 && warnings[0].includes('1 个 MCP 工具直接可见'))
+      unmask()
+      check('TO01 unmask keeps the foreign owner without another warning',
+        f.view(a).visible.get(loader) === f.globals.get(loader) && warnings.length === 1)
+      f.globals.delete(loader)
+      await f.emit('tools/change')
+      check('TO01 removing the conflict restores lazy loading on the next change',
+        !f.view(a).visible.has('mcp__a') && /已放行: mcp__a/.test(await f.call(a, { names: ['mcp__a'] })) &&
+        !f.view(a).visible.has('mcp__b') && !f.view(a).visible.has('mcp__c'))
+      f.globals.clear()
+      await f.emit('tools/change')
+      f.globals.set(loader, { name: loader })
+      f.globals.set('mcp__b', { name: 'mcp__b' })
+      await f.emit('tools/change')
+      check('TO01 a new conflict warns again even when no MCP tools are visible',
+        warnings.length === 2 && warnings[1].includes('0 个 MCP 工具直接可见'))
+    } finally {
+      console.warn = original
+      f.stop()
+    }
+  }
+  {
     const f = fixture(['read', 'mcp__srv__a', 'mcp__srv__b'])
     const a = f.agent('filter'); await f.create(a)
     f.faults.restrict = true
@@ -185,6 +224,21 @@ export async function runAvailabilityChecks(check) {
     await f.call(parent, { names: ['mcp__srv__a'] }); await f.call(child, { names: ['mcp__srv__a'] })
     check('TO01 child can load after parent admits capability', f.view(child).visible.has('mcp__srv__a'))
     f.stop()
+  }
+  {
+    const f = fixture(['read', 'mcp__srv__a'])
+    const a = f.agent('plugin-fiber'); await f.create(a)
+    const old = f.view(a).visible.get('mcp_load_tools')
+    f.unload()
+    check('TO01 plugin unload removes its helper and filter while agent lives',
+      f.stop.sizes().gates === 0 && !f.view(a).knownNames.has('mcp_load_tools') && f.view(a).visible.has('mcp__srv__a'))
+    const reload = createToolTrimModule(f.ctx, { ...resolveConfig({}).toolTrim, enabled: true }, f.stats, { defineTool: d => d })
+    await f.create(a)
+    check('TO01 reloading on a surviving scope installs a fresh, working helper',
+      f.view(a).visible.get('mcp_load_tools') !== old && !f.view(a).visible.has('mcp__srv__a') &&
+      /已放行: mcp__srv__a/.test(await f.call(a, { names: ['mcp__srv__a'] })))
+    reload()
+    f.unload()
   }
   {
     const f = fixture(['read', 'mcp__srv__a'])
